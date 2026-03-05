@@ -58,7 +58,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 /* SPDX-License-Identifier: BSD-3-Clause
- * Copyright 2024 NXP
+ * Copyright 2024-2026 NXP
  */
 
 #ifndef _GNU_SOURCE
@@ -635,7 +635,10 @@ cmd_set_rss_reta_parsed(void* parsed_result,
 	struct cmd_config_rss_reta* res = parsed_result;
 
 	memset(&dev_info, 0, sizeof(dev_info));
-	rte_eth_dev_info_get(res->port_id, &dev_info);
+	ret = rte_eth_dev_info_get(res->port_id, &dev_info);
+	if (ret)
+		cmdline_printf(cl, "fails to get device info\n");
+
 	if (dev_info.reta_size == 0) {
 		cmdline_printf(cl,
 			       "Redirection table size is 0 which is "
@@ -759,9 +762,12 @@ cmd_showport_reta_parsed(void* parsed_result,
 	struct cmd_showport_reta* res = parsed_result;
 	struct rte_eth_rss_reta_entry64 reta_conf[8];
 	struct rte_eth_dev_info dev_info;
+	int ret;
 
 	memset(&dev_info, 0, sizeof(dev_info));
-	rte_eth_dev_info_get(res->port_id, &dev_info);
+	ret = rte_eth_dev_info_get(res->port_id, &dev_info);
+	if (ret)
+		cmdline_printf(cl, "fails to get device info\n");
 	if (dev_info.reta_size == 0 || res->size != dev_info.reta_size ||
 	    res->size > RTE_ETH_RSS_RETA_SIZE_512) {
 		RTE_LOG(ERR, CMDLINE1, "Invalid redirection table size: %u\n",
@@ -843,7 +849,7 @@ cmd_obj_lpm_lkp_parsed(void* parsed_result,
 	} else if (res->ip.family == AF_INET6) {
 		i = rte_lpm6_lookup(
 		    ipv6_pktj_lookup_struct[RTE_PER_LCORE(g_socket_id)],
-		    res->ip.addr.ipv6.s6_addr, &next_hop6);
+		    &res->ip.addr.ipv6, &next_hop6);
 		if (i < 0) {
 			cmdline_printf(cl, "not found\n");
 		} else {

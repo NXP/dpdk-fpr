@@ -58,7 +58,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 /* SPDX-License-Identifier: BSD-3-Clause
- * Copyright 2024 NXP
+ * Copyright 2024-2026 NXP
  */
 
 #include <rte_version.h>
@@ -268,9 +268,12 @@ port_infos_display(struct cmdline* cl, portid_t port_id)
 	struct rte_ether_addr mac_addr;
 	struct rte_eth_link link;
 	int vlan_offload;
+	int ret;
 	static const char* info_border = "=====================";
 
-	rte_eth_link_get_nowait(port_id, &link);
+	ret = rte_eth_link_get_nowait(port_id, &link);
+	if (ret)
+		cmdline_printf(cl, "Fails to get link status\n");
 	cmdline_printf(cl, "\n%s Infos for port %-2d %s\n", info_border,
 		       port_id, info_border);
 	rte_eth_macaddr_get(port_id, &mac_addr);
@@ -314,8 +317,6 @@ void
 nic_stats_display(struct cmdline* cl, portid_t port_id, int option)
 {
 	struct rte_eth_stats stats;
-	uint8_t i;
-
 	static const char* nic_stats_border = "=======================";
 
 	rte_eth_stats_get(port_id, &stats);
@@ -335,22 +336,6 @@ nic_stats_display(struct cmdline* cl, portid_t port_id, int option)
 			       stats.ibytes, stats.rx_nombuf, stats.opackets,
 			       stats.oerrors, stats.obytes);
 
-		cmdline_printf(cl, "\"queues\": [");
-
-		for (i = 0; i < RTE_ETHDEV_QUEUE_STAT_CNTRS; i++) {
-			cmdline_printf(cl,
-				       "{\"queueid\": %d, "
-				       "\"rx\": {\"packets\": %" PRIu64
-				       ", \"errors\": %" PRIu64
-				       ", \"bytes\": %" PRIu64
-				       "}, "
-				       "\"tx\": {\"packets\": %" PRIu64
-				       ", \"bytes\": %" PRIu64 "}}, ",
-				       i, stats.q_ipackets[i],
-				       stats.q_errors[i], stats.q_ibytes[i],
-				       stats.q_opackets[i], stats.q_obytes[i]);
-		}
-
 		// add a null object to end the array
 		cmdline_printf(cl, "{}");
 
@@ -364,31 +349,10 @@ nic_stats_display(struct cmdline* cl, portid_t port_id, int option)
 				   "    RX-errors: %10" PRIu64
 				   "    RX-bytes: %10" PRIu64 "\n",
 			       stats.ipackets, stats.ierrors, stats.ibytes);
-		cmdline_printf(cl, "  RX-nombuf:               %10" PRIu64 "\n",
-			       stats.rx_nombuf);
 		cmdline_printf(cl, "  TX-packets:              %10" PRIu64
 				   "    TX-errors: %10" PRIu64
 				   "    TX-bytes: %10" PRIu64 "\n",
 			       stats.opackets, stats.oerrors, stats.obytes);
-
-		cmdline_printf(cl, "\n");
-		for (i = 0; i < RTE_ETHDEV_QUEUE_STAT_CNTRS; i++) {
-			cmdline_printf(cl,
-				       "  Stats reg %2d RX-packets: %10" PRIu64
-				       "    RX-errors: %10" PRIu64
-				       "    RX-bytes: %10" PRIu64 "\n",
-				       i, stats.q_ipackets[i],
-				       stats.q_errors[i], stats.q_ibytes[i]);
-		}
-		cmdline_printf(cl, "\n");
-		for (i = 0; i < RTE_ETHDEV_QUEUE_STAT_CNTRS; i++) {
-			cmdline_printf(
-			    cl,
-			    "  Stats reg %2d TX-packets: %10" PRIu64
-			    "                             TX-bytes: %10" PRIu64
-			    "\n",
-			    i, stats.q_opackets[i], stats.q_obytes[i]);
-		}
 
 		cmdline_printf(cl, "  %s=======================%s\n",
 			       nic_stats_border, nic_stats_border);

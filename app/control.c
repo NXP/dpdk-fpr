@@ -58,7 +58,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 /* SPDX-License-Identifier: BSD-3-Clause
- * Copyright 2024 NXP
+ * Copyright 2024-2026 NXP
  */
 
 #include <stdio.h>
@@ -345,7 +345,7 @@ route6(__rte_unused struct rtmsg* route,
 		}
 		if (depth) {
 			s = rte_lpm6_add(ipv6_pktj_lookup_struct[socket_id],
-					 addr->s6_addr, depth, nexthop_id);
+					 (struct rte_ipv6_addr *)addr, depth, nexthop_id);
 			if (s < 0) {
 				lpm6_stats[socket_id].nb_add_ko++;
 				RTE_LOG(ERR, PKTJ_CTRL1,
@@ -394,7 +394,7 @@ route6(__rte_unused struct rtmsg* route,
 		}
 
 		s = rte_lpm6_delete(ipv6_pktj_lookup_struct[socket_id],
-				    addr->s6_addr, depth);
+				    (struct rte_ipv6_addr *)addr, depth);
 		if (s < 0) {
 			lpm6_stats[socket_id].nb_del_ko++;
 			RTE_LOG(INFO, PKTJ_CTRL1, "failed to delete route...\n");
@@ -682,10 +682,10 @@ neighbor6(neighbor_action_t action,
 			apply_rate_limit_ipv6(addr, nexthop_id, socket_id);
 
 			if (rte_lpm6_lookup(ipv6_pktj_lookup_struct[socket_id],
-					    addr->s6_addr, &find_id) == 0) {
+					    (struct rte_ipv6_addr *)addr, &find_id) == 0) {
 				s = rte_lpm6_add(
 				    ipv6_pktj_lookup_struct[socket_id],
-				    addr->s6_addr, 128, nexthop_id);
+				    (struct rte_ipv6_addr *)addr, 128, nexthop_id);
 				if (s < 0) {
 					lpm6_stats[socket_id].nb_add_ko++;
 					RTE_LOG(ERR, PKTJ_CTRL1,
@@ -750,7 +750,7 @@ neighbor6(neighbor_action_t action,
 			->entries.t6[nexthop_id]
 			.neighbor.refcnt == 0) {
 			s = rte_lpm6_delete(ipv6_pktj_lookup_struct[socket_id],
-					    addr->s6_addr, 128);
+					    (struct rte_ipv6_addr *)addr, 128);
 			if (s < 0) {
 				lpm6_stats[socket_id].nb_del_ko++;
 				RTE_LOG(ERR, PKTJ_CTRL1,
@@ -1089,7 +1089,7 @@ control_add_ipv6_local_entry(struct in6_addr* nexthop,
 		apply_rate_limit_ipv6(nexthop, nexthop_id, socket_id);
 	}
 	neighbor6_set_port(neighbor6_struct[socket_id], nexthop_id, port_id);
-	s = rte_lpm6_add(ipv6_pktj_lookup_struct[socket_id], saddr->s6_addr,
+	s = rte_lpm6_add(ipv6_pktj_lookup_struct[socket_id], (struct rte_ipv6_addr *)saddr,
 			 depth, nexthop_id);
 	if (s < 0) {
 		RTE_LOG(
