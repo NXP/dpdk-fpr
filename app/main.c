@@ -58,7 +58,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 /* SPDX-License-Identifier: BSD-3-Clause
- * Copyright 2024-2025 NXP
+ * Copyright 2024-2026 NXP
  */
 
 #ifndef _GNU_SOURCE
@@ -312,7 +312,7 @@ get_ipv6_dst_port(void *ipv6_hdr, uint8_t portid,
 {
 	lpm6_neigh next_hop;
 	return (rte_lpm6_lookup(ipv6_pktj_lookup_struct,
-			     ((struct rte_ipv6_hdr *)ipv6_hdr)->dst_addr,
+			     &((struct rte_ipv6_hdr *)ipv6_hdr)->dst_addr,
 			     &next_hop) == 0)
 		? next_hop
 		: portid;
@@ -337,7 +337,7 @@ get_dst_port(const struct lcore_conf* qconf,
 		eth_hdr = rte_pktmbuf_mtod(pkt, struct rte_ether_hdr*);
 		ipv6_hdr = (struct rte_ipv6_hdr*)(eth_hdr + 1);
 		if (rte_lpm6_lookup(qconf->ipv6_lookup_struct,
-				    ipv6_hdr->dst_addr, &next_hop6) != 0)
+				    &ipv6_hdr->dst_addr, &next_hop6) != 0)
 			next_hop6 = 0;
         return next_hop6;
 	} else {
@@ -580,7 +580,7 @@ main_loop(__rte_unused void* dummy)
 
 	/* Set thread name */
 	snprintf(thread_name, 16, "forward-%u", lcore_id);
-	rte_thread_setname(pthread_self(), thread_name);
+	pthread_setname_np(pthread_self(), thread_name);
 
 	if (qconf->n_rx_queue == 0) {
 		RTE_LOG(INFO, PKTJ1, "lcore %u has nothing to do\n", lcore_id);
@@ -1125,6 +1125,7 @@ check_all_ports_link_status(uint8_t port_num, uint32_t port_mask)
 #define MAX_CHECK_TIME 90  /* 9s (90 * 100ms) in total */
 	uint8_t portid, count, all_ports_up, print_flag = 0;
 	struct rte_eth_link link;
+	int ret;
 
 	RTE_LOG(INFO, PKTJ1, "\nChecking link status\n");
 	for (count = 0; count <= MAX_CHECK_TIME; count++) {
@@ -1133,7 +1134,9 @@ check_all_ports_link_status(uint8_t port_num, uint32_t port_mask)
 			if ((port_mask & (1 << portid)) == 0)
 				continue;
 			memset(&link, 0, sizeof(link));
-			rte_eth_link_get_nowait(portid, &link);
+			ret = rte_eth_link_get_nowait(portid, &link);
+			if (ret)
+				RTE_LOG(WARNING, PKTJ1, "fails to get link information\n");
 			/* print link status if flag set */
 			if (print_flag == 1) {
 				if (link.link_status)
@@ -1212,7 +1215,9 @@ init_port_tap(uint8_t portid, uint8_t q_id)
 	rte_eth_macaddr_get(portid, &ports_eth_addr[portid]);
 	print_ethaddr(" Address:", &ports_eth_addr[portid]);
 
-	rte_eth_dev_info_get(portid, &dev_info);
+	ret = rte_eth_dev_info_get(portid, &dev_info);
+	if (ret)
+		RTE_LOG(WARNING, PKTJ1, "fails to get device info\n");
 	txconf = &dev_info.default_txconf;
 
 	socketid = 0;
@@ -1260,7 +1265,10 @@ init_port(uint8_t portid)
 	/* init port */
 	RTE_LOG(INFO, PKTJ1, "Initializing port %d ...\n", portid);
 
-	rte_eth_dev_info_get(portid, &dev_info);
+	ret = rte_eth_dev_info_get(portid, &dev_info);
+	if (ret)
+		RTE_LOG(WARNING, PKTJ1, "fails to get device info\n");
+
 	nb_rx_queue = get_port_n_rx_queues(portid);
 	if (nb_rx_queue > dev_info.max_rx_queues)
 		rte_exit(EXIT_FAILURE, "No enough queues %d, requested= %d\n",
@@ -1356,7 +1364,9 @@ init_port(uint8_t portid)
 		    "\nInitializing rx/tx queues on lcore %u for port %u ...\n",
 		    lcore_id, portid);
 
-		rte_eth_dev_info_get(portid, &dev_info);
+		ret = rte_eth_dev_info_get(portid, &dev_info);
+		if (ret)
+			RTE_LOG(WARNING, PKTJ1, "fails to get device info\n");
 		txconf = &dev_info.default_txconf;
 
 		RTE_LOG(DEBUG, PKTJ1,

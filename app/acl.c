@@ -58,7 +58,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 /* SPDX-License-Identifier: BSD-3-Clause
- * Copyright 2024 NXP
+ * Copyright 2024-2026 NXP
  */
 
 #include <stdio.h>
@@ -483,22 +483,26 @@ dump_acl6_rule(struct rte_mbuf* m, uint32_t sig)
 	unsigned i;
 	uint32_t offset = sig & ~ACL_DENY_SIGNATURE;
 	struct rte_ipv6_hdr *ipv6_hdr =
-	    (struct rte_ipv6_hdr *)(rte_pktmbuf_mtod(m, unsigned char *) +
+		(struct rte_ipv6_hdr *)(rte_pktmbuf_mtod(m, unsigned char *) +
 				sizeof(struct rte_ether_hdr));
 
+	/* Treat src/dst addresses as 16-byte arrays via a byte pointer */
+	const uint8_t *src = (const uint8_t *)&ipv6_hdr->src_addr;
+	const uint8_t *dst = (const uint8_t *)&ipv6_hdr->dst_addr;
+
 	acl_log("Packet Src");
-	for (i = 0; i < RTE_DIM(ipv6_hdr->src_addr); i += sizeof(uint16_t))
-		acl_log(":%.2x%.2x", ipv6_hdr->src_addr[i],
-			ipv6_hdr->src_addr[i + 1]);
+	for (i = 0; i < sizeof(ipv6_hdr->src_addr); i += sizeof(uint16_t))
+		acl_log(":%.2x%.2x", src[i], src[i + 1]);
 
 	acl_log("\nDst");
-	for (i = 0; i < RTE_DIM(ipv6_hdr->dst_addr); i += sizeof(uint16_t))
-		acl_log(":%.2x%.2x", ipv6_hdr->dst_addr[i],
-			ipv6_hdr->dst_addr[i + 1]);
+	for (i = 0; i < sizeof(ipv6_hdr->dst_addr); i += sizeof(uint16_t))
+		acl_log(":%.2x%.2x", dst[i], dst[i + 1]);
 
+	/* L4 ports are still right after the IPv6 header */
 	acl_log("\nSrc port:%hu,Dst port:%hu ",
 		rte_bswap16(*(uint16_t*)(ipv6_hdr + 1)),
 		rte_bswap16(*((uint16_t*)(ipv6_hdr + 1) + 1)));
+
 	acl_log("hit ACL %d - ", offset);
 
 	print_one_ipv6_rule(acl_config.rule_ipv6 + offset, 1);

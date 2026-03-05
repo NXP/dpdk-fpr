@@ -58,7 +58,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 /* SPDX-License-Identifier: BSD-3-Clause
- * Copyright 2024 NXP
+ * Copyright 2024-2026 NXP
  */
 
 #include <stdio.h>
@@ -380,7 +380,7 @@ rate_limit_ipv6(cmdline_ipaddr_t* ip, uint32_t num, int socket_id)
 	rlimit6_lookup_table[socket_id][next_hop].num = num;
 
 	if (rte_lpm6_lookup(ipv6_pktj_lookup_struct[socket_id],
-			    ip->addr.ipv6.s6_addr, &next_hop) == 0) {
+			    &ip->addr.ipv6, &next_hop) == 0) {
 		// set the max packet rate for this neighbor
 		rlimit6_max[socket_id][next_hop] = num;
 	}
