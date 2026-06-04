@@ -2,73 +2,53 @@
   "SPDXID": "SPDXRef-DOCUMENT",
   "spdxVersion": "SPDX-2.3",
   "creationInfo": {
-    "created": "2026-01-30T02:31:20Z",
+    "created": "2026-06-02T03:47:02Z",
     "creators": [
       "Organization: NXP"
     ],
     "licenseListVersion": "3.26"
   },
-  "name": "dpdk-fpr-LF_6.18.2_1.0.0",
+  "name": "dpdk-fpr-lf-6.18.20-2.0.0",
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://nxp.com/spdx/7f4ecd0e-a925-4a67-8c67-896df1ccb76f",
+  "documentNamespace": "https://nxp.com/spdx/c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8",
   "packages": [
     {
-      "SPDXID": "SPDXRef-package-7f4ecd0e-a925-4a67-8c67-896df1ccb76f",
+      "SPDXID": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8",
       "name": "dpdk-fpr",
-      "versionInfo": "LF_6.18.2_1.0.0",
+      "versionInfo": "lf-6.18.20-2.0.0",
       "licenseConcluded": "(BSD-3-Clause)",
       "licenseDeclared": "(BSD-3-Clause)",
-      "downloadLocation": "https://github.com/nxp/dpdk-fpr -b lf-6.18.2-1.0.0",
+      "downloadLocation": "https://github.com/nxp/dpdk-fpr -b lf-6.18.20-2.0.0",
       "originator": "Organization: NXP",
       "supplier": "NOASSERTION",
       "externalRefs": [],
       "filesAnalyzed": false
     },
     {
-      "SPDXID": "SPDXRef-package-224aea76-9662-4a07-bd96-361315743c4d",
+      "SPDXID": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8---52537263-6d8f-430b-9d3b-e6fbcbb5583e",
       "name": "DPDK",
-      "versionInfo": "22.11",
+      "versionInfo": "v25.11",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "BSD-3-Clause",
       "homepage": "https://www.dpdk.org",
       "downloadLocation": "NOASSERTION",
-      "originator": "Organization: dpdk",
+      "originator": "Organization: DPDK",
       "supplier": "NOASSERTION",
       "externalRefs": [
         {
-          "referenceCategory": "OTHER",
-          "referenceLocator": "820c5313-2491-4543-ab1b-6dceb6adaad4",
-          "referenceType": "BlackDuck-ComponentOrigin"
-        },
-        {
           "referenceCategory": "SECURITY",
-          "referenceLocator": "cpe:2.3:a:dpdk:data_plane_development_kit:22.11:*:*:*:*:*:*:*",
+          "referenceLocator": "cpe:2.3:a:dpdk:data_plane_development_kit:25.11:*:*:*:*:*:*:*",
           "referenceType": "cpe23Type"
         },
         {
           "referenceCategory": "SECURITY",
-          "referenceLocator": "cpe:2.3:a:dpdk:dpdk:22.11:*:*:*:*:*:*:*",
+          "referenceLocator": "cpe:2.3:a:dpdk:dpdk:25.11:*:*:*:*:*:*:*",
           "referenceType": "cpe23Type"
         },
         {
           "referenceCategory": "SECURITY",
-          "referenceLocator": "cpe:2.3:a:redhat_package:dpdk-debuginfo:22.11:4.el9_2:*:*:*:*:*:*",
+          "referenceLocator": "cpe:2.3:o:dpdk:dpdk:25.11:*:*:*:*:*:*:*",
           "referenceType": "cpe23Type"
-        },
-        {
-          "referenceCategory": "SECURITY",
-          "referenceLocator": "cpe:2.3:a:redhat_package:dpdk-devel:22.11:4.el9_2:*:*:*:*:*:*",
-          "referenceType": "cpe23Type"
-        },
-        {
-          "referenceCategory": "SECURITY",
-          "referenceLocator": "cpe:2.3:a:redhat_package:dpdk-doc:22.11:4.el9_2:*:*:*:*:*:*",
-          "referenceType": "cpe23Type"
-        },
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceLocator": "pkg:github/DPDK/dpdk@v22.11",
-          "referenceType": "purl"
         }
       ],
       "filesAnalyzed": false
@@ -78,17 +58,12 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-package-7f4ecd0e-a925-4a67-8c67-896df1ccb76f"
+      "relatedSpdxElement": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8"
     },
     {
-      "spdxElementId": "SPDXRef-package-7f4ecd0e-a925-4a67-8c67-896df1ccb76f",
+      "spdxElementId": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8",
       "relationshipType": "CONTAINS",
-      "relatedSpdxElement": "SPDXRef-package-224aea76-9662-4a07-bd96-361315743c4d"
-    },
-    {
-      "spdxElementId": "SPDXRef-package-7f4ecd0e-a925-4a67-8c67-896df1ccb76f",
-      "relationshipType": "DYNAMIC_LINK",
-      "relatedSpdxElement": "SPDXRef-package-224aea76-9662-4a07-bd96-361315743c4d"
+      "relatedSpdxElement": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8---52537263-6d8f-430b-9d3b-e6fbcbb5583e"
     }
   ]
 }
