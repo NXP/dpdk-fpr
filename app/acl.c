@@ -65,6 +65,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <sys/types.h>
 #include <string.h>
 #include <sys/queue.h>
@@ -934,8 +935,15 @@ err:
 	return NULL;
 }
 
-int
-acl_init(int is_ipv4)
+/*
+ * Serialises ACL reloads. acl_init() is called at startup and from any
+ * cmdline client, and it reads acl_parm_config and replaces the global
+ * ACL contexts, so only one reload may run at a time.
+ */
+static pthread_mutex_t acl_init_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int
+acl_init_locked(int is_ipv4)
 {
 	unsigned int i;
 	struct rte_acl_rule *acl_base_ipv4 = NULL, *acl_base_ipv6 = NULL;
@@ -1054,4 +1062,50 @@ acl_init(int is_ipv4)
 	}
 
 	return 0;
+}
+
+int
+acl_init(int is_ipv4)
+{
+	int ret;
+
+	pthread_mutex_lock(&acl_init_lock);
+	ret = acl_init_locked(is_ipv4);
+	pthread_mutex_unlock(&acl_init_lock);
+
+	return ret;
+}
+
+/*
+ * Set the IPv4 or IPv6 rule file and reload the ACL in one step, so that
+ * concurrent callers cannot change the file name while another reload is
+ * reading it. The name is copied, the caller's buffer is not kept. On
+ * failure the previous rule file name is restored.
+ */
+int
+acl_load_rule_file(int is_ipv4, const char* path)
+{
+	const char** slot = is_ipv4 ? &acl_parm_config.rule_ipv4_name
+				    : &acl_parm_config.rule_ipv6_name;
+	const char* old;
+	char* name;
+	int ret;
+
+	name = strdup(path);
+	if (name == NULL)
+		return -1;
+
+	pthread_mutex_lock(&acl_init_lock);
+	old = *slot;
+	*slot = name;
+	ret = acl_init_locked(is_ipv4);
+	if (ret) {
+		*slot = old;
+		free(name);
+	} else {
+		free((void*)(uintptr_t)old);
+	}
+	pthread_mutex_unlock(&acl_init_lock);
+
+	return ret;
 }

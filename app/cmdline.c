@@ -1012,12 +1012,7 @@ cmd_obj_acl_add_parsed(void* parsed_result,
 	int is_ipv4;
 
 	is_ipv4 = !strcmp(res->proto, "ipv4");
-	if (is_ipv4) {
-		acl_parm_config.rule_ipv4_name = res->path;
-	} else {
-		acl_parm_config.rule_ipv6_name = res->path;
-	}
-	if (acl_init(is_ipv4)) {
+	if (acl_load_rule_file(is_ipv4, res->path)) {
 		cmdline_printf(cl, "ERROR: failed to add acl\n");
 	}
 }

@@ -53,6 +53,7 @@ void dump_acl6_rule(struct rte_mbuf* m, uint32_t sig);
 #endif
 
 int acl_init(int is_ipv4);
+int acl_load_rule_file(int is_ipv4, const char* path);
 
 struct acl_search_t {
 	const uint8_t* data_ipv4[MAX_PKT_BURST];
