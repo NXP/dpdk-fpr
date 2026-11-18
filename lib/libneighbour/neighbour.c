@@ -65,6 +65,7 @@ neighbor6_set_nexthop(struct nei_table *t, struct in6_addr *nexthop,
 
 	entry = &(t->entries.t6[nexthop_id]);
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.in_use = 1;
 	entry->neighbor.valid = 0;
 	entry->neighbor.action = action;
@@ -72,6 +73,7 @@ neighbor6_set_nexthop(struct nei_table *t, struct in6_addr *nexthop,
 		sizeof(nexthop->s6_addr));
 	memset(entry->neighbor.nexthop_hwaddr.addr_bytes, 0,
 		sizeof(entry->neighbor.nexthop_hwaddr.addr_bytes));
+	rte_seqlock_write_unlock(&t->lock);
 
 	return 0;
 }
@@ -98,18 +100,23 @@ neighbor6_add_nexthop(struct nei_table *t, struct in6_addr *nexthop,
 int neighbor6_refcount_incr(struct nei_table *t, uint16_t nexthop_id)
 {
 	struct nei_entry6 *entry;
+	int ret;
 
 	entry = &(t->entries.t6[nexthop_id]);
 
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
-	return ++entry->neighbor.refcnt;
+	rte_seqlock_write_lock(&t->lock);
+	ret = ++entry->neighbor.refcnt;
+	rte_seqlock_write_unlock(&t->lock);
+	return ret;
 }
 
 int neighbor6_refcount_decr(struct nei_table *t, uint16_t nexthop_id)
 {
 	struct nei_entry6 *entry;
+	int ret;
 
 	entry = &(t->entries.t6[nexthop_id]);
 
@@ -119,7 +126,10 @@ int neighbor6_refcount_decr(struct nei_table *t, uint16_t nexthop_id)
 	if (entry->neighbor.refcnt == 0)
 		return -2;
 
-	return --entry->neighbor.refcnt;
+	rte_seqlock_write_lock(&t->lock);
+	ret = --entry->neighbor.refcnt;
+	rte_seqlock_write_unlock(&t->lock);
+	return ret;
 }
 
 int
@@ -135,12 +145,14 @@ neighbor6_set_lladdr_port(struct nei_table *t, uint16_t nexthop_id,
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.valid = 1;
 
 	memcpy(&entry->neighbor.port_addr, port_addr, sizeof(*port_addr));
 	memcpy(&entry->neighbor.nexthop_hwaddr, lladdr, sizeof(*lladdr));
 	entry->neighbor.port_id = port_id;
 	entry->neighbor.vlan_id = vlan_id;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -154,12 +166,14 @@ int neighbor6_copy_lladdr_port(struct nei_table *t, uint16_t src_nexthop_id, uin
 	if (src_entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	dst_entry->neighbor.valid = src_entry->neighbor.valid;
 
 	memcpy(&dst_entry->neighbor.port_addr, &src_entry->neighbor.port_addr, sizeof(struct rte_ether_addr));
 	memcpy(&dst_entry->neighbor.nexthop_hwaddr, &src_entry->neighbor.nexthop_hwaddr, sizeof(struct rte_ether_addr));
 	dst_entry->neighbor.port_id = src_entry->neighbor.port_id;
 	dst_entry->neighbor.vlan_id = src_entry->neighbor.vlan_id;
+	rte_seqlock_write_unlock(&t->lock);
 
 	return 0;
 }
@@ -174,7 +188,9 @@ neighbor6_set_state(struct nei_table *t, uint16_t nexthop_id, uint8_t flags)
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.state = flags;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -188,7 +204,9 @@ neighbor6_set_action(struct nei_table *t, uint16_t nexthop_id, uint8_t action)
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.action = action;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -203,7 +221,9 @@ neighbor6_set_port(struct nei_table *t, uint16_t nexthop_id,
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.port_id = port_id;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -216,11 +236,13 @@ int neighbor6_delete(struct nei_table *t, uint16_t nexthop_id)
 	if (entry->neighbor.in_use == 0)
 		return 1;
 
+	rte_seqlock_write_lock(&t->lock);
 	if (entry->neighbor.refcnt > 0) {
 		entry->neighbor.valid = 0;
 	} else {
 		neighbor6_free(entry);
 	}
+	rte_seqlock_write_unlock(&t->lock);
 
     //FIXME not thread safe, need locking
 	return entry->neighbor.refcnt;
@@ -259,12 +281,14 @@ neighbor4_set_nexthop(struct nei_table *t, struct in_addr *nexthop,
 
 	entry = &(t->entries.t4[nexthop_id]);
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.in_use = 1;
 	entry->neighbor.valid = 0;
 	entry->neighbor.action = action;
 	entry->addr.s_addr = nexthop->s_addr;
 	memset(&entry->neighbor.nexthop_hwaddr.addr_bytes, 0,
 		sizeof(entry->neighbor.nexthop_hwaddr.addr_bytes));
+	rte_seqlock_write_unlock(&t->lock);
 
 	return 0;
 }
@@ -291,18 +315,23 @@ neighbor4_add_nexthop(struct nei_table *t, struct in_addr *nexthop,
 int neighbor4_refcount_incr(struct nei_table *t, uint16_t nexthop_id)
 {
 	struct nei_entry4 *entry;
+	int ret;
 
 	entry = &(t->entries.t4[nexthop_id]);
 
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
-	return ++entry->neighbor.refcnt;
+	rte_seqlock_write_lock(&t->lock);
+	ret = ++entry->neighbor.refcnt;
+	rte_seqlock_write_unlock(&t->lock);
+	return ret;
 }
 
 int neighbor4_refcount_decr(struct nei_table *t, uint16_t nexthop_id)
 {
 	struct nei_entry4 *entry;
+	int ret;
 
 	entry = &(t->entries.t4[nexthop_id]);
 
@@ -312,7 +341,10 @@ int neighbor4_refcount_decr(struct nei_table *t, uint16_t nexthop_id)
 	if (entry->neighbor.refcnt == 0)
 		return -2;
 
-	return --entry->neighbor.refcnt;
+	rte_seqlock_write_lock(&t->lock);
+	ret = --entry->neighbor.refcnt;
+	rte_seqlock_write_unlock(&t->lock);
+	return ret;
 }
 
 int
@@ -328,12 +360,14 @@ neighbor4_set_lladdr_port(struct nei_table *t, uint16_t nexthop_id,
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.valid = 1;
 
 	memcpy(&entry->neighbor.port_addr, port_addr, sizeof(*port_addr));
 	memcpy(&entry->neighbor.nexthop_hwaddr, lladdr, sizeof(*lladdr));
 	entry->neighbor.port_id = port_id;
 	entry->neighbor.vlan_id = vlan_id;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -347,12 +381,14 @@ int neighbor4_copy_lladdr_port(struct nei_table *t, uint16_t src_nexthop_id, uin
 	if (src_entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	dst_entry->neighbor.valid = src_entry->neighbor.valid;
 
 	memcpy(&dst_entry->neighbor.port_addr, &src_entry->neighbor.port_addr, sizeof(struct rte_ether_addr));
 	memcpy(&dst_entry->neighbor.nexthop_hwaddr, &src_entry->neighbor.nexthop_hwaddr, sizeof(struct rte_ether_addr));
 	dst_entry->neighbor.port_id = src_entry->neighbor.port_id;
 	dst_entry->neighbor.vlan_id = src_entry->neighbor.vlan_id;
+	rte_seqlock_write_unlock(&t->lock);
 
 	return 0;
 }
@@ -367,7 +403,9 @@ neighbor4_set_state(struct nei_table *t, uint16_t nexthop_id, uint8_t flags)
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.state = flags;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -381,7 +419,9 @@ neighbor4_set_action(struct nei_table *t, uint16_t nexthop_id, uint8_t action)
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.action = action;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -396,7 +436,9 @@ neighbor4_set_port(struct nei_table *t, uint16_t nexthop_id,
 	if (entry->neighbor.in_use == 0)
 		return -1;
 
+	rte_seqlock_write_lock(&t->lock);
 	entry->neighbor.port_id = port_id;
+	rte_seqlock_write_unlock(&t->lock);
 	return 0;
 }
 
@@ -409,11 +451,13 @@ int neighbor4_delete(struct nei_table *t, uint16_t nexthop_id)
 	if (entry->neighbor.in_use == 0)
 		return 1;
 
+	rte_seqlock_write_lock(&t->lock);
 	if (entry->neighbor.refcnt > 0) {
 		entry->neighbor.valid = 0;
 	} else {
 		neighbor4_free(entry);
 	}
+	rte_seqlock_write_unlock(&t->lock);
 
     //FIXME not thread safe, need locking
 	return entry->neighbor.refcnt;
@@ -426,6 +470,8 @@ struct nei_table *nei_create(int socketid)
 	nei_table =
 		pktj_calloc("nei_table", 1, sizeof(struct nei_table), 64,
 					 socketid);
+	if (nei_table != NULL)
+		rte_seqlock_init(&nei_table->lock);
 
 	return nei_table;
 }

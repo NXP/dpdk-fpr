@@ -28,6 +28,7 @@
  */
 
 #include <rte_ether.h>
+#include <rte_seqlock.h>
 #include <netinet/in.h>
 #include <linux/types.h>
 
@@ -78,6 +79,12 @@ struct nei_table {
 		struct nei_entry4 t4[NEI_NUM_ENTRIES];
 		struct nei_entry6 t6[NEI_NUM_ENTRIES];
 	} entries;
+	/*
+	 * Forwarding lcores read entries without taking a lock. Every update
+	 * of an entry is done under this seqlock, so a reader can take a
+	 * consistent copy with rte_seqlock_read_begin()/read_retry().
+	 */
+	rte_seqlock_t lock;
 };
 
 int neighbor4_lookup_nexthop(struct nei_table *, struct in_addr *nexthop,

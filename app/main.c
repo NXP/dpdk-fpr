@@ -692,6 +692,9 @@ main_loop(__rte_unused void* dummy)
 				int rate = 0;
 				struct rte_ether_hdr* eth_hdr;
 				struct nei_entry* entries;
+				struct nei_entry nei;
+				neighbor_struct_t* nei_tbl;
+				uint32_t nei_sn;
 				struct rte_ipv6_hdr *ipv6_hdr = NULL;
 				struct rte_ipv4_hdr* ipv4_hdr = NULL;
 
@@ -728,7 +731,17 @@ main_loop(__rte_unused void* dummy)
 						continue;
 					}
 					pn = get_ipv4_dst_port(ipv4_hdr, 0, qconf->ipv4_lookup_struct);
-					entries = &qconf->neighbor4_struct->entries.t4[pn].neighbor;
+					nei_tbl = qconf->neighbor4_struct;
+					/*
+					 * The control thread can update or delete the
+					 * entry at any time. Work on a consistent copy
+					 * taken under the table seqlock.
+					 */
+					do {
+						nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
+						nei = nei_tbl->entries.t4[pn].neighbor;
+					} while (rte_seqlock_read_retry(&nei_tbl->lock, nei_sn));
+					entries = &nei;
 				} else if (PKTJ_TEST_IPV6_HDR(pkts_burst[j])) {
 
                 			ipv6_hdr = (struct rte_ipv6_hdr*)(eth_hdr + 1);
@@ -740,7 +753,12 @@ main_loop(__rte_unused void* dummy)
 						stats[lcore_id].nb_ratel_dropped++;
 						continue;
 					}
-					entries = &qconf->neighbor6_struct->entries.t6[pn].neighbor;
+					nei_tbl = qconf->neighbor6_struct;
+					do {
+						nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
+						nei = nei_tbl->entries.t6[pn].neighbor;
+					} while (rte_seqlock_read_retry(&nei_tbl->lock, nei_sn));
+					entries = &nei;
 				} else {
 					if (!PKTJ_TEST_ARP_HDR(pkts_burst[j])) {
 						if (++qconf->kni_rate_limit_cur > kni_rate_limit) {
