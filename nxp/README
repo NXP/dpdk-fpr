@@ -146,9 +146,17 @@ otherwise dpdk-fpr refuses to start.
 				 */
 
 2. options defined under section [fpr]:
-	- callback-setup = <script>
+	- callback-setup = <script> [args]
 				/* Give shell script path to config kernel interfaces.
 				 * Script can have commands for IP address, routes and ARPs
+				 *
+				 * The value is run directly, not through a shell: it is
+				 * split on blanks into the program and its arguments, and
+				 * "dtapN <mac>" is appended for each enabled port. Quotes,
+				 * ';', '&&', pipes, redirections and variables are not
+				 * interpreted, put such logic inside the script. The script
+				 * must be executable and start with a "#!" line. At most
+				 * 255 bytes and 16 words.
 				 */
 	- promiscuous = <0/1>
 				/* 1 to enable and 0 to disable promiscuous */

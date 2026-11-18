@@ -62,6 +62,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <assert.h>
@@ -90,6 +91,7 @@
 #include "kni.h"
 
 #define CTRL_CBK_MAX_SIZE 256
+#define CTRL_CBK_MAX_ARGS 16
 #ifndef __DECONST
 #define __DECONST(type, var) ((type)(uintptr_t)(const void*)(var))
 #endif
@@ -1105,52 +1107,60 @@ control_add_ipv6_local_entry(struct in6_addr* nexthop,
 int
 control_callback_setup(const char* cb, uint8_t nb_ports)
 {
-	char cmd[CTRL_CBK_MAX_SIZE];
-	int len, n;
-	char ether1[RTE_ETHER_ADDR_FMT_SIZE];
+	char line[CTRL_CBK_MAX_SIZE];
+	char tap[RTE_MAX_ETHPORTS][IFNAMSIZ];
+	char mac[RTE_MAX_ETHPORTS][RTE_ETHER_ADDR_FMT_SIZE];
+	char* argv[CTRL_CBK_MAX_ARGS + 2 * RTE_MAX_ETHPORTS + 1];
+	char *tok, *save = NULL;
+	int argc = 0, len;
 	uint8_t port;
-	const char* argv[4];
 
 	if (cb == NULL)
 		return 0;
 
 	/*
-	 * snprintf() returns the length it wanted to write, so check every
-	 * result before adding it to len. Otherwise a long callback-setup
-	 * value makes CTRL_CBK_MAX_SIZE - len negative, it wraps to a huge
-	 * size_t and the next snprintf() writes past the end of cmd.
+	 * Run callback-setup directly instead of through "/bin/sh -c", so
+	 * shell metacharacters in the config value are never interpreted.
+	 * The value is split on blanks into the program and its own
+	 * arguments, then one "dtapN <mac>" pair is appended for each enabled
+	 * port, as before. A program name without '/' is looked up in PATH,
+	 * like the shell did.
 	 */
-	len = snprintf(cmd, CTRL_CBK_MAX_SIZE, "%s", cb);
-	if (len < 0 || len >= CTRL_CBK_MAX_SIZE)
+	len = snprintf(line, sizeof(line), "%s", cb);
+	if (len < 0 || len >= (int)sizeof(line))
 		goto too_long;
 
-	for (port = 0; port < nb_ports; port++) {
-		if ((enabled_port_mask & (1 << port)) == 0) {
-                                continue;
-                }
-		rte_ether_format_addr(ether1, RTE_ETHER_ADDR_FMT_SIZE,
-				  &ports_eth_addr[port]);
-		n = snprintf(&cmd[len], CTRL_CBK_MAX_SIZE - len,
-			     " dtap%d %s", port, ether1);
-		if (n < 0 || n >= CTRL_CBK_MAX_SIZE - len)
+	for (tok = strtok_r(line, " \t", &save); tok != NULL;
+	     tok = strtok_r(NULL, " \t", &save)) {
+		if (argc >= CTRL_CBK_MAX_ARGS)
 			goto too_long;
-		len += n;
+		argv[argc++] = tok;
+	}
+	if (argc == 0) {
+		RTE_LOG(ERR, PKTJ_CTRL1, "callback-setup is empty\n");
+		errno = EINVAL;
+		return EINVAL;
 	}
 
-	argv[0] = "/bin/sh";
-	argv[1] = "-c";
-	argv[2] = cmd;
-	argv[3] = NULL;
+	for (port = 0; port < nb_ports && port < RTE_MAX_ETHPORTS; port++) {
+		if ((enabled_port_mask & (1U << port)) == 0)
+			continue;
+		snprintf(tap[port], sizeof(tap[port]), "dtap%u", port);
+		rte_ether_format_addr(mac[port], sizeof(mac[port]),
+				      &ports_eth_addr[port]);
+		argv[argc++] = tap[port];
+		argv[argc++] = mac[port];
+	}
+	argv[argc] = NULL;
 
-	RTE_LOG(INFO, PKTJ_CTRL1, "executing command `%s`\n", cmd);
-	return posix_spawn(NULL, "/bin/sh", NULL, NULL, __DECONST(char**, argv),
-			   environ);
+	RTE_LOG(INFO, PKTJ_CTRL1, "executing callback-setup `%s` (%d args)\n",
+		cb, argc);
+	return posix_spawnp(NULL, argv[0], NULL, NULL, argv, environ);
 
 too_long:
 	RTE_LOG(ERR, PKTJ_CTRL1,
-		"callback-setup command too long, max %d bytes including "
-		"port arguments\n",
-		CTRL_CBK_MAX_SIZE - 1);
+		"callback-setup must be at most %d bytes and %d words\n",
+		CTRL_CBK_MAX_SIZE - 1, CTRL_CBK_MAX_ARGS);
 	errno = ENAMETOOLONG;
 	return ENAMETOOLONG;
 }
