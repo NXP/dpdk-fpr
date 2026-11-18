@@ -753,15 +753,18 @@ main_loop(__rte_unused void* dummy)
 						stats[lcore_id].nb_ratel_dropped++;
 						continue;
 					}
-					pn = get_ipv4_dst_port(ipv4_hdr, 0, qconf->ipv4_lookup_struct);
 					nei_tbl = qconf->neighbor4_struct;
 					/*
 					 * The control thread can update or delete the
 					 * entry at any time. Work on a consistent copy
-					 * taken under the table seqlock.
+					 * taken under the table seqlock. The LPM lookup
+					 * is done inside the read section too, so a slot
+					 * freed and reused for another neighbour after
+					 * the lookup forces a new lookup.
 					 */
 					do {
 						nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
+						pn = get_ipv4_dst_port(ipv4_hdr, 0, qconf->ipv4_lookup_struct);
 						nei = nei_tbl->entries.t4[pn].neighbor;
 					} while (rte_seqlock_read_retry(&nei_tbl->lock, nei_sn));
 					entries = &nei;
@@ -769,6 +772,9 @@ main_loop(__rte_unused void* dummy)
 
                 			ipv6_hdr = (struct rte_ipv6_hdr*)(eth_hdr + 1);
 				    	
+					nei_tbl = qconf->neighbor6_struct;
+					/* as for IPv4, look up and copy in one read section */
+					nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
 					pn = get_ipv6_dst_port(ipv6_hdr, 0, qconf->ipv6_lookup_struct);
 					rate = rate_limit_step_ipv6(qconf, pn, lcore_id);
 					if (unlikely(rate == RATE_LIMITED)) {
@@ -776,11 +782,13 @@ main_loop(__rte_unused void* dummy)
 						stats[lcore_id].nb_ratel_dropped++;
 						continue;
 					}
-					nei_tbl = qconf->neighbor6_struct;
-					do {
-						nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
+					for (;;) {
 						nei = nei_tbl->entries.t6[pn].neighbor;
-					} while (rte_seqlock_read_retry(&nei_tbl->lock, nei_sn));
+						if (!rte_seqlock_read_retry(&nei_tbl->lock, nei_sn))
+							break;
+						nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
+						pn = get_ipv6_dst_port(ipv6_hdr, 0, qconf->ipv6_lookup_struct);
+					}
 					entries = &nei;
 				} else {
 					if (!PKTJ_TEST_ARP_HDR(pkts_burst[j])) {
