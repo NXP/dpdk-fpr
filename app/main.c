@@ -195,6 +195,24 @@ struct control_params_t control_handle6[NB_SOCKETS];
 #define PKTJ_TEST_IPV6_HDR(m) RTE_ETH_IS_IPV6_HDR((m)->packet_type)
 #define PKTJ_TEST_ARP_HDR(m) ((m)->packet_type & RTE_PTYPE_L2_ETHER_ARP)
 
+/*
+ * Return the UDP header of an IPv4 packet for NAT, or NULL if the first
+ * mbuf segment does not hold the full Ethernet, IPv4 (including options)
+ * and UDP headers.
+ */
+static inline struct rte_udp_hdr*
+pktj_nat_udp_hdr(struct rte_mbuf* m, struct rte_ipv4_hdr* ipv4_hdr)
+{
+	uint32_t l3_len = rte_ipv4_hdr_len(ipv4_hdr);
+
+	if (l3_len < sizeof(struct rte_ipv4_hdr) ||
+	    rte_pktmbuf_data_len(m) < sizeof(struct rte_ether_hdr) + l3_len +
+					  sizeof(struct rte_udp_hdr))
+		return NULL;
+
+	return (struct rte_udp_hdr*)((uint8_t*)ipv4_hdr + l3_len);
+}
+
 #ifndef IPv6_BYTES
 #define IPv6_BYTES_FMT                         \
 	"%02x%02x:%02x%02x:%02x%02x:%02x%02x:" \
@@ -709,7 +727,12 @@ main_loop(__rte_unused void* dummy)
 						struct rte_udp_hdr *udp;
 						struct hash_value *results;
 
-						udp = (struct rte_udp_hdr *)(ipv4_hdr + 1);
+						udp = pktj_nat_udp_hdr(pkts_burst[j], ipv4_hdr);
+						if (unlikely(udp == NULL)) {
+							rte_pktmbuf_free(pkts_burst[j]);
+							stats[lcore_id].nb_dropped++;
+							continue;
+						}
 
 						ret = rte_hash_lookup_data(kni_port_params_array[portid]->hash,
 								(const void *)&udp->dst_port, (void **)&results);
@@ -818,14 +841,20 @@ main_loop(__rte_unused void* dummy)
 							&eth_hdr->dst_addr);
 					/* If NAT masquerade and only udp */
 					if (kni_port_params_array[entries->port_id]->masq &&
+							ipv4_hdr != NULL &&
 							ipv4_hdr->next_proto_id == IPPROTO_UDP) {
 						struct rte_udp_hdr *udp;
 						uint16_t *used_port;
 						struct hash_value val;
 
-						val.ip = ipv4_hdr->src_addr;
+						udp = pktj_nat_udp_hdr(pkts_burst[j], ipv4_hdr);
+						if (unlikely(udp == NULL)) {
+							rte_pktmbuf_free(pkts_burst[j]);
+							stats[lcore_id].nb_dropped++;
+							continue;
+						}
 
-						udp = (struct rte_udp_hdr *)(ipv4_hdr + 1);
+						val.ip = ipv4_hdr->src_addr;
 						val.port = udp->src_port;
 						ret = rte_hash_lookup_data(kni_port_params_array[entries->port_id]->reply_hash,
 								(const void *)&val, (void **)&used_port);
