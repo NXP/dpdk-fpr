@@ -61,6 +61,7 @@
  * Copyright 2024-2026 NXP
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <assert.h>
@@ -1105,12 +1106,23 @@ int
 control_callback_setup(const char* cb, uint8_t nb_ports)
 {
 	char cmd[CTRL_CBK_MAX_SIZE];
-	int len;
+	int len, n;
 	char ether1[RTE_ETHER_ADDR_FMT_SIZE];
 	uint8_t port;
 	const char* argv[4];
 
+	if (cb == NULL)
+		return 0;
+
+	/*
+	 * snprintf() returns the length it wanted to write, so check every
+	 * result before adding it to len. Otherwise a long callback-setup
+	 * value makes CTRL_CBK_MAX_SIZE - len negative, it wraps to a huge
+	 * size_t and the next snprintf() writes past the end of cmd.
+	 */
 	len = snprintf(cmd, CTRL_CBK_MAX_SIZE, "%s", cb);
+	if (len < 0 || len >= CTRL_CBK_MAX_SIZE)
+		goto too_long;
 
 	for (port = 0; port < nb_ports; port++) {
 		if ((enabled_port_mask & (1 << port)) == 0) {
@@ -1118,12 +1130,11 @@ control_callback_setup(const char* cb, uint8_t nb_ports)
                 }
 		rte_ether_format_addr(ether1, RTE_ETHER_ADDR_FMT_SIZE,
 				  &ports_eth_addr[port]);
-		len += snprintf(&cmd[len], CTRL_CBK_MAX_SIZE - len,
-				" dtap%d %s", port, ether1);
-
-		if (len >= CTRL_CBK_MAX_SIZE) {
-			rte_panic("control callback too long");
-		}
+		n = snprintf(&cmd[len], CTRL_CBK_MAX_SIZE - len,
+			     " dtap%d %s", port, ether1);
+		if (n < 0 || n >= CTRL_CBK_MAX_SIZE - len)
+			goto too_long;
+		len += n;
 	}
 
 	argv[0] = "/bin/sh";
@@ -1134,4 +1145,12 @@ control_callback_setup(const char* cb, uint8_t nb_ports)
 	RTE_LOG(INFO, PKTJ_CTRL1, "executing command `%s`\n", cmd);
 	return posix_spawn(NULL, "/bin/sh", NULL, NULL, __DECONST(char**, argv),
 			   environ);
+
+too_long:
+	RTE_LOG(ERR, PKTJ_CTRL1,
+		"callback-setup command too long, max %d bytes including "
+		"port arguments\n",
+		CTRL_CBK_MAX_SIZE - 1);
+	errno = ENAMETOOLONG;
+	return ENAMETOOLONG;
 }
