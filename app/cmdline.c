@@ -76,6 +76,8 @@
 #include <sys/un.h>
 #include <termios.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <poll.h>
 #include <signal.h>
 
@@ -222,6 +224,49 @@ cmdline_parse_inst_t cmd_logtype = {
 	},
 };
 
+/*
+ * Dump commands come from the unauthenticated control socket and run as
+ * root. Only a plain file name is accepted and the file is always created
+ * in PKTJ_DUMP_DIR. O_NOFOLLOW stops a symlink from redirecting the write.
+ */
+#define PKTJ_DUMP_DIR "/var/log/fpr"
+
+static FILE*
+pktj_open_dump_file(struct cmdline* cl, const char* name)
+{
+	FILE* f;
+	int dfd, fd;
+
+	if (name[0] == '\0' || strchr(name, '/') || !strcmp(name, ".") ||
+	    !strcmp(name, "..")) {
+		cmdline_printf(cl, "give a file name only, it is written to "
+			       PKTJ_DUMP_DIR "\n");
+		return NULL;
+	}
+	if (mkdir(PKTJ_DUMP_DIR, 0700) < 0 && errno != EEXIST) {
+		cmdline_printf(cl, "failed to create " PKTJ_DUMP_DIR "\n");
+		return NULL;
+	}
+	dfd = open(PKTJ_DUMP_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+	if (dfd < 0) {
+		cmdline_printf(cl, "failed to open " PKTJ_DUMP_DIR "\n");
+		return NULL;
+	}
+	fd = openat(dfd, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+	close(dfd);
+	if (fd < 0) {
+		cmdline_printf(cl, "failed to open file %s\n", name);
+		return NULL;
+	}
+	f = fdopen(fd, "w");
+	if (f == NULL) {
+		close(fd);
+		cmdline_printf(cl, "failed to open file %s\n", name);
+		return NULL;
+	}
+	return f;
+}
+
 /* *** Show LOGTYPES and LEVELS *** */
 struct pktj_cmd_loglevel_values {
 	cmdline_fixed_string_t logs;
@@ -236,11 +281,9 @@ pktj_cmd_loglevel_display(void* parsed_result,
 	struct pktj_cmd_loglevel_values* res = parsed_result;
 	FILE *fd;
 
-	fd = fopen(res->path, "w");
-        if (fd == NULL) {
-                cmdline_printf(cl, "failed to open file %s\n", res->path);
-                return;
-        }
+	fd = pktj_open_dump_file(cl, res->path);
+	if (fd == NULL)
+		return;
 
 	rte_log_dump(fd);
 	fclose(fd);
@@ -254,7 +297,7 @@ cmdline_parse_token_string_t pktj_cmd_loglevel_path =
 cmdline_parse_inst_t pktj_cmd_loglevel_show = {
     .f = pktj_cmd_loglevel_display,
     .data = NULL,
-    .help_str = "dumpoglevel <file>",
+    .help_str = "dumploglevel <file name>, written to " PKTJ_DUMP_DIR,
     .tokens =
 	{
 	    (void *)&pktj_cmd_loglevel_string,
@@ -1206,11 +1249,9 @@ cmd_dump_lpm_parsed(void* parsed_result,
 	int is_ipv4;
 	FILE * flpm;
 
-	flpm = fopen(res->path, "w");
-	if (flpm == NULL) {
-		cmdline_printf(cl, "failed to open file %s\n", res->path);
+	flpm = pktj_open_dump_file(cl, res->path);
+	if (flpm == NULL)
 		return;
-	}
 	is_ipv4 = !strcmp(res->proto, "ipv4");
 	if (is_ipv4) {
 		struct rte_lpm *t = ipv4_pktj_lookup_struct[RTE_PER_LCORE(g_socket_id)];
@@ -1265,11 +1306,9 @@ cmd_dump_neigh_parsed(void* parsed_result,
 	struct nei_table* t;
 	FILE * fneigh;
 
-	fneigh = fopen(res->path, "w");
-	if (fneigh == NULL) {
-		cmdline_printf(cl, "failed to open file %s\n", res->path);
+	fneigh = pktj_open_dump_file(cl, res->path);
+	if (fneigh == NULL)
 		return;
-	}
 	is_ipv4 = !strcmp(res->proto, "ipv4");
 	if (is_ipv4) {
 		int i;

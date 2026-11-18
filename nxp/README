@@ -93,11 +93,11 @@ CLI commands help accessible via socat:
 	- stats -j   /* detailed cores stats in JSON format*/
 	- stats -c <sec> /* display cores stats after every <sec> */
 6. Dump full neighbour table:
-	- dump_neigh ipv4 <filepath e.g. /home/root/temp.txt>
-	- cat /home/root/temp.txt
+	- dump_neigh ipv4 <file name e.g. temp.txt, written to /var/log/fpr/>
+	- cat /var/log/fpr/temp.txt
 7. Dump current log levels and log type IDs:
-	- dumploglevel  <filepath e.g. /home/root/level.txt>
-	- cat /home/root/level.txt
+	- dumploglevel  <file name e.g. level.txt, written to /var/log/fpr/>
+	- cat /var/log/fpr/level.txt
 8. Set global log level:
 	- loglevel <level>	/* value can be 0 to 8: 0 is no logs and 8 is debug level*/
 9. Enable/Disable logs types levels:
