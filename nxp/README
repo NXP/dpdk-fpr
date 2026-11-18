@@ -112,8 +112,13 @@ CLI commands help accessible via socat:
 	- rlimit <IP> <PPS>	/* 0 PPS means rate limit is disabled. please note
 				 * FPR will limit the rate to approximate PPS value */
 11. IPv4 ACL rules add:
-	- acl_add ipv4/ipv6 <file_path>
-				/* Use this command to add IPv4/IPv6 ACL rules to drop packets.*/
+	- acl_add ipv4/ipv6 <file_name>
+				/* Use this command to add IPv4/IPv6 ACL rules to drop packets.
+				 * Give a file name only, the file is read from /etc/fpr/acl
+				 * and must be a regular file (not a symlink).
+				 * Example: acl_add ipv4 acl.txt reads /etc/fpr/acl/acl.txt.
+				 * rule_ipv4/rule_ipv6 in the config file are not affected.
+				 */
 12. Show/clear port:
 	- show port info <portid> 	/* display port information */
 	- show port stats <portid> 	/* display port specific statistics */

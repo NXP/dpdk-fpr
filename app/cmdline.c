@@ -78,6 +78,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 
@@ -230,6 +231,9 @@ cmdline_parse_inst_t cmd_logtype = {
  * in PKTJ_DUMP_DIR. O_NOFOLLOW stops a symlink from redirecting the write.
  */
 #define PKTJ_DUMP_DIR "/var/log/fpr"
+
+/* Directory that acl_add reads rule files from. */
+#define PKTJ_ACL_DIR "/etc/fpr/acl"
 
 static FILE*
 pktj_open_dump_file(struct cmdline* cl, const char* name)
@@ -1009,10 +1013,33 @@ cmd_obj_acl_add_parsed(void* parsed_result,
 		       __rte_unused void* data)
 {
 	struct cmd_obj_acl_add_result* res = parsed_result;
+	char path[PATH_MAX];
+	struct stat st;
 	int is_ipv4;
 
+	/*
+	 * Any client of the socket can send acl_add and the file is opened as
+	 * root, so only accept a plain file name and read it from
+	 * PKTJ_ACL_DIR. A symlink is refused so it cannot point elsewhere.
+	 */
+	if (res->path[0] == '\0' || strchr(res->path, '/') ||
+	    !strcmp(res->path, ".") || !strcmp(res->path, "..")) {
+		cmdline_printf(cl, "give a file name only, it is read from "
+			       PKTJ_ACL_DIR "\n");
+		return;
+	}
+	if (snprintf(path, sizeof(path), PKTJ_ACL_DIR "/%s", res->path) >=
+	    (int)sizeof(path)) {
+		cmdline_printf(cl, "ERROR: file name too long\n");
+		return;
+	}
+	if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+		cmdline_printf(cl, "ERROR: %s is not a regular file\n", path);
+		return;
+	}
+
 	is_ipv4 = !strcmp(res->proto, "ipv4");
-	if (acl_load_rule_file(is_ipv4, res->path)) {
+	if (acl_load_rule_file(is_ipv4, path)) {
 		cmdline_printf(cl, "ERROR: failed to add acl\n");
 	}
 }
@@ -1027,7 +1054,7 @@ cmdline_parse_token_string_t cmd_obj_acl_path =
 cmdline_parse_inst_t cmd_obj_acl_add = {
     .f = cmd_obj_acl_add_parsed, /* function to call */
     .data = NULL,		 /* 2nd arg of func */
-    .help_str = "Add an acl (aclfile path, ip version)",
+    .help_str = "acl_add ipv4|ipv6 <file name>, read from " PKTJ_ACL_DIR,
     .tokens =
 	{
 	    /* token list, NULL terminated */
