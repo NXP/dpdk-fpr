@@ -124,12 +124,25 @@ CLI commands help accessible via socat:
 
 #####################################################
 Config file options:
+The config file must be a regular file owned by root and must not be
+writable by group or others (e.g. chown root fpr.conf; chmod 644 fpr.conf),
+otherwise dpdk-fpr refuses to start.
 1. options defined under section [eal]:
 	- arg = <list of eal arguments>
 				/* please refer DPDK official eal document arguments.
 				 * example: = "arg = -l 0,1,2 --vdev net_tap0 --vdev net_tap1"
 				 * Pass the tap interfaces as vdev in eal argument list.
 				 * Number of vdev must be equal to actual number of ethernet devices.
+				 *
+				 * Only these EAL options are accepted, anything else stops
+				 * startup with an error:
+				 *   -l/--lcores, --main-lcore, -n/--memory-channels,
+				 *   -m/--memory-size, --log-level, --syslog, --in-memory,
+				 *   --no-pci, --no-huge, --no-telemetry, -a/--allow,
+				 *   -b/--block, --vdev
+				 * --vdev only accepts the net_tap, net_enetqos, net_enetfec
+				 * and net_enetc drivers. Give each option and its value as
+				 * separate words, e.g. "-l 0,1" and not "-l0,1".
 				 */
 
 2. options defined under section [fpr]:
