@@ -83,6 +83,7 @@
 #include <rte_per_lcore.h>
 #include <rte_launch.h>
 #include <rte_atomic.h>
+#include <rte_pause.h>
 #include <rte_cycles.h>
 #include <rte_prefetch.h>
 #include <rte_lcore.h>
@@ -940,6 +941,8 @@ acl_init(int is_ipv4)
 	struct rte_acl_rule *acl_base_ipv4 = NULL, *acl_base_ipv6 = NULL;
 	unsigned int acl_num_ipv4 = 0, acl_num_ipv6 = 0;
 	struct rte_acl_ctx* acl_ctx;
+	struct rte_acl_ctx* old_acx = is_ipv4 ? ipv4_acx[0] : ipv6_acx[0];
+	struct rte_acl_ctx* new_acx;
 
 	if (check_acl_config() != 0) {
 		acl_log("Failed to get valid ACL options\n");
@@ -1022,14 +1025,32 @@ acl_init(int is_ipv4)
 
 		socketid = 0;
 
-		rte_atomic64_cmpset(
-		    (uintptr_t*)&lcore_conf[lcore_id].new_acx_ipv4,
-		    (uintptr_t)lcore_conf[lcore_id].new_acx_ipv4,
-		    (uintptr_t)ipv4_acx[socketid]);
-		rte_atomic64_cmpset(
-		    (uintptr_t*)&lcore_conf[lcore_id].new_acx_ipv6,
-		    (uintptr_t)lcore_conf[lcore_id].new_acx_ipv6,
-		    (uintptr_t)ipv6_acx[socketid]);
+		__atomic_store_n(&lcore_conf[lcore_id].new_acx_ipv4,
+				 ipv4_acx[socketid], __ATOMIC_RELEASE);
+		__atomic_store_n(&lcore_conf[lcore_id].new_acx_ipv6,
+				 ipv6_acx[socketid], __ATOMIC_RELEASE);
+	}
+
+	/*
+	 * Free the replaced context only after every running forwarding
+	 * lcore has switched away from it in SWAP_ACX.
+	 */
+	new_acx = is_ipv4 ? ipv4_acx[0] : ipv6_acx[0];
+	if (old_acx && old_acx != new_acx) {
+		for (lcore_id = 0; lcore_id < RTE_MAX_LCORE; lcore_id++) {
+			struct rte_acl_ctx** cur =
+			    is_ipv4 ? &lcore_conf[lcore_id].cur_acx_ipv4
+				    : &lcore_conf[lcore_id].cur_acx_ipv6;
+
+			if (rte_lcore_is_enabled(lcore_id) == 0 ||
+			    lcore_conf[lcore_id].n_rx_queue == 0)
+				continue;
+			while (__atomic_load_n(cur, __ATOMIC_ACQUIRE) ==
+				   old_acx &&
+			       rte_eal_get_lcore_state(lcore_id) == RUNNING)
+				rte_pause();
+		}
+		rte_acl_free(old_acx);
 	}
 
 	return 0;

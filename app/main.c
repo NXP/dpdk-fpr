@@ -535,25 +535,6 @@ filter_packets(uint32_t lcore_id,
 	return nb_pkts;
 }
 
-#ifdef ATOMIC_ACL
-static inline int
-rte_atomic64_cmpswap(volatile uintptr_t* dst, uintptr_t* exp, uintptr_t src)
-{
-	uint8_t res;
-
-	asm volatile(MPLOCKED
-		     "cmpxchgq %[src], %[dst];"
-		     "movq %%rax, %[exp];"
-		     "sete %[res];"
-		     : [res] "=a"(res), /* output */
-		       [dst] "=m"(*dst), [exp] "=m"(*exp)
-		     : [src] "r"(src), /* input */
-		       "a"(*exp), "m"(*dst)
-		     : "memory", "cc"); /* no-clobber list */
-	return res;
-}
-#endif
-
 /* main processing loop */
 static int
 main_loop(__rte_unused void* dummy)
@@ -569,9 +550,6 @@ main_loop(__rte_unused void* dummy)
 	const uint64_t ticks_per_s = rte_get_tsc_hz();
 	int32_t f_stop;
 	char thread_name[16];
-#ifdef ATOMIC_ACL
-	struct rte_acl_ctx* acx;
-#endif
 
 	prev_tsc = 0;
 
@@ -605,20 +583,20 @@ main_loop(__rte_unused void* dummy)
 		stats[lcore_id].nb_iteration_looped++;
 		cur_tsc = glob_tsc[lcore_id];
 
-#ifdef ATOMIC_ACL
-#define SWAP_ACX(cur_acx, new_acx)                                            \
-	acx = cur_acx;                                                        \
-	if (!rte_atomic64_cmpswap((uintptr_t*)&new_acx, (uintptr_t*)&cur_acx, \
-				  (uintptr_t)new_acx)) {                      \
-		rte_acl_free(acx);                                            \
-	}
-#else
-#define SWAP_ACX(cur_acx, new_acx)          \
-	if (unlikely(cur_acx != new_acx)) { \
-		rte_acl_free(cur_acx);      \
-		cur_acx = new_acx;          \
-	}
-#endif
+/*
+ * Pick up a context published by acl_init(). The old context is shared
+ * by all lcores, so it is freed by acl_init() once no running lcore uses
+ * it any more, never here. The release store tells acl_init() that this
+ * lcore has finished with the old context.
+ */
+#define SWAP_ACX(cur_acx, new_acx)                                     \
+	do {                                                           \
+		struct rte_acl_ctx* n =                                \
+		    __atomic_load_n(&(new_acx), __ATOMIC_ACQUIRE);     \
+		if (unlikely(n != (cur_acx)))                          \
+			__atomic_store_n(&(cur_acx), n,                \
+					 __ATOMIC_RELEASE);            \
+	} while (0)
 
 		SWAP_ACX(qconf->cur_acx_ipv4, qconf->new_acx_ipv4);
 		SWAP_ACX(qconf->cur_acx_ipv6, qconf->new_acx_ipv6);
