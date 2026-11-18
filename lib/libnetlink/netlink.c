@@ -209,9 +209,19 @@ netl_handler(struct netl_handle *h,
 			rta_tb[IFA_ADDRESS] = rta_tb[IFA_LOCAL];
 
 		if (rta_tb[IFA_LOCAL]) {
+			/*
+			 * buf_addr only holds an IPv6 address, so the payload
+			 * must be exactly the address size for the family.
+			 */
+			size_t alen = ifa->ifa_family == AF_INET6 ?
+				sizeof(struct in6_addr) : sizeof(struct in_addr);
+
+			if (RTA_PAYLOAD(rta_tb[IFA_LOCAL]) != alen) {
+				h->cb.log("Bad IFA_LOCAL length", RTE_LOG_DEBUG);
+				return -1;
+			}
 			//we may optimize by passing directly RTA_DATA(rta_tb[IFA_LOCAL]) to the cb
-			memcpy(buf_addr, RTA_DATA(rta_tb[IFA_LOCAL]),
-				   RTA_PAYLOAD(rta_tb[IFA_LOCAL]));
+			memcpy(buf_addr, RTA_DATA(rta_tb[IFA_LOCAL]), alen);
 		}
 		switch (ifa->ifa_family) {
 		case AF_INET:
