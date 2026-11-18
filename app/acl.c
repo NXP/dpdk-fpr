@@ -780,6 +780,13 @@ add_rules(const char* rule_path,
 	while ((fgets(buff, LINE_MAX, fh) != NULL)) {
 		if (buff[0] == ACL_LEAD_CHAR)
 			acl_num++;
+		/* the rule count sizes the allocation below, so bound it */
+		if (acl_num > MAX_ACL_RULE_NUM) {
+			acl_log("%s: more than %u rules\n", rule_path,
+				MAX_ACL_RULE_NUM);
+			fclose(fh);
+			return -EINVAL;
+		}
 	}
 
 	fseek(fh, 0, SEEK_SET);
@@ -791,11 +798,11 @@ add_rules(const char* rule_path,
 	}
 
 	acl_rules = calloc(acl_num, rule_size);
-
-	// XXX do we want to keep that rte_exit ?
-	if (NULL == acl_rules)
-		rte_exit(EXIT_FAILURE, "%s: failed to malloc memory\n",
-			 __func__);
+	if (NULL == acl_rules) {
+		acl_log("%s: failed to malloc memory\n", __func__);
+		fclose(fh);
+		return -ENOMEM;
+	}
 
 	i = 0;
 	while (fgets(buff, LINE_MAX, fh) != NULL) {
@@ -805,6 +812,13 @@ add_rules(const char* rule_path,
 			continue;
 
 		char s = buff[0];
+
+		/* the file may have grown since it was counted */
+		if (s == ACL_LEAD_CHAR && acl_cnt >= acl_num) {
+			acl_log("%s Line %u: rule count changed\n",
+				rule_path, i);
+			goto err;
+		}
 
 		/* ACL entry */
 		if (s == ACL_LEAD_CHAR)
