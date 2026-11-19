@@ -2,30 +2,30 @@
   "SPDXID": "SPDXRef-DOCUMENT",
   "spdxVersion": "SPDX-2.3",
   "creationInfo": {
-    "created": "2026-06-02T03:47:02Z",
+    "created": "2026-11-15T12:28:15Z",
     "creators": [
       "Organization: NXP"
     ],
-    "licenseListVersion": "3.26"
+    "licenseListVersion": "3.28"
   },
-  "name": "dpdk-fpr-lf-6.18.20-2.0.0",
+  "name": "dpdk-fpr-lf-6.18.54-2.2.0",
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://nxp.com/spdx/c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8",
+  "documentNamespace": "https://nxp.com/spdx/2b2585fd-9fad-4601-add5-83277b91477f",
   "packages": [
     {
-      "SPDXID": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8",
+      "SPDXID": "SPDXRef-package-2b2585fd-9fad-4601-add5-83277b91477f",
       "name": "dpdk-fpr",
-      "versionInfo": "lf-6.18.20-2.0.0",
+      "versionInfo": "lf-6.18.54-2.2.0",
       "licenseConcluded": "(BSD-3-Clause)",
       "licenseDeclared": "(BSD-3-Clause)",
-      "downloadLocation": "https://github.com/nxp/dpdk-fpr -b lf-6.18.20-2.0.0",
+      "downloadLocation": "https://github.com/nxp/dpdk-fpr -b lf-6.18.54-2.2.0",
       "originator": "Organization: NXP",
       "supplier": "NOASSERTION",
       "externalRefs": [],
       "filesAnalyzed": false
     },
     {
-      "SPDXID": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8---52537263-6d8f-430b-9d3b-e6fbcbb5583e",
+      "SPDXID": "SPDXRef-package-52537263-6d8f-430b-9d3b-e6fbcbb5583e",
       "name": "DPDK",
       "versionInfo": "v25.11",
       "licenseConcluded": "BSD-3-Clause",
@@ -58,12 +58,12 @@
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
       "relationshipType": "DESCRIBES",
-      "relatedSpdxElement": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8"
+      "relatedSpdxElement": "SPDXRef-package-2b2585fd-9fad-4601-add5-83277b91477f"
     },
     {
-      "spdxElementId": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8",
+      "spdxElementId": "SPDXRef-package-2b2585fd-9fad-4601-add5-83277b91477f",
       "relationshipType": "CONTAINS",
-      "relatedSpdxElement": "SPDXRef-package-c2db29b5-73ba-4ddd-a0b9-6d6050aca3b8---52537263-6d8f-430b-9d3b-e6fbcbb5583e"
+      "relatedSpdxElement": "SPDXRef-package-52537263-6d8f-430b-9d3b-e6fbcbb5583e"
     }
   ]
 }
