@@ -93,11 +93,11 @@ CLI commands help accessible via socat:
 	- stats -j   /* detailed cores stats in JSON format*/
 	- stats -c <sec> /* display cores stats after every <sec> */
 6. Dump full neighbour table:
-	- dump_neigh ipv4 <filepath e.g. /home/root/temp.txt>
-	- cat /home/root/temp.txt
+	- dump_neigh ipv4 <file name e.g. temp.txt, written to /var/log/fpr/>
+	- cat /var/log/fpr/temp.txt
 7. Dump current log levels and log type IDs:
-	- dumploglevel  <filepath e.g. /home/root/level.txt>
-	- cat /home/root/level.txt
+	- dumploglevel  <file name e.g. level.txt, written to /var/log/fpr/>
+	- cat /var/log/fpr/level.txt
 8. Set global log level:
 	- loglevel <level>	/* value can be 0 to 8: 0 is no logs and 8 is debug level*/
 9. Enable/Disable logs types levels:
@@ -112,8 +112,13 @@ CLI commands help accessible via socat:
 	- rlimit <IP> <PPS>	/* 0 PPS means rate limit is disabled. please note
 				 * FPR will limit the rate to approximate PPS value */
 11. IPv4 ACL rules add:
-	- acl_add ipv4/ipv6 <file_path>
-				/* Use this command to add IPv4/IPv6 ACL rules to drop packets.*/
+	- acl_add ipv4/ipv6 <file_name>
+				/* Use this command to add IPv4/IPv6 ACL rules to drop packets.
+				 * Give a file name only, the file is read from /etc/fpr/acl
+				 * and must be a regular file (not a symlink).
+				 * Example: acl_add ipv4 acl.txt reads /etc/fpr/acl/acl.txt.
+				 * rule_ipv4/rule_ipv6 in the config file are not affected.
+				 */
 12. Show/clear port:
 	- show port info <portid> 	/* display port information */
 	- show port stats <portid> 	/* display port specific statistics */
@@ -124,18 +129,39 @@ CLI commands help accessible via socat:
 
 #####################################################
 Config file options:
+The config file must be a regular file owned by root and must not be
+writable by group or others (e.g. chown root fpr.conf; chmod 644 fpr.conf),
+otherwise dpdk-fpr refuses to start.
 1. options defined under section [eal]:
 	- arg = <list of eal arguments>
 				/* please refer DPDK official eal document arguments.
 				 * example: = "arg = -l 0,1,2 --vdev net_tap0 --vdev net_tap1"
 				 * Pass the tap interfaces as vdev in eal argument list.
 				 * Number of vdev must be equal to actual number of ethernet devices.
+				 *
+				 * Only these EAL options are accepted, anything else stops
+				 * startup with an error:
+				 *   -l/--lcores, --main-lcore, -n/--memory-channels,
+				 *   -m/--memory-size, --log-level, --syslog, --in-memory,
+				 *   --no-pci, --no-huge, --no-telemetry, -a/--allow,
+				 *   -b/--block, --vdev
+				 * --vdev only accepts the net_tap, net_enetqos, net_enetfec
+				 * and net_enetc drivers. Give each option and its value as
+				 * separate words, e.g. "-l 0,1" and not "-l0,1".
 				 */
 
 2. options defined under section [fpr]:
-	- callback-setup = <script>
+	- callback-setup = <script> [args]
 				/* Give shell script path to config kernel interfaces.
 				 * Script can have commands for IP address, routes and ARPs
+				 *
+				 * The value is run directly, not through a shell: it is
+				 * split on blanks into the program and its arguments, and
+				 * "dtapN <mac>" is appended for each enabled port. Quotes,
+				 * ';', '&&', pipes, redirections and variables are not
+				 * interpreted, put such logic inside the script. The script
+				 * must be executable and start with a "#!" line. At most
+				 * 255 bytes and 16 words.
 				 */
 	- promiscuous = <0/1>
 				/* 1 to enable and 0 to disable promiscuous */

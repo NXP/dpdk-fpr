@@ -76,6 +76,9 @@
 #include <sys/un.h>
 #include <termios.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 
@@ -222,6 +225,52 @@ cmdline_parse_inst_t cmd_logtype = {
 	},
 };
 
+/*
+ * Dump commands come from the unauthenticated control socket and run as
+ * root. Only a plain file name is accepted and the file is always created
+ * in PKTJ_DUMP_DIR. O_NOFOLLOW stops a symlink from redirecting the write.
+ */
+#define PKTJ_DUMP_DIR "/var/log/fpr"
+
+/* Directory that acl_add reads rule files from. */
+#define PKTJ_ACL_DIR "/etc/fpr/acl"
+
+static FILE*
+pktj_open_dump_file(struct cmdline* cl, const char* name)
+{
+	FILE* f;
+	int dfd, fd;
+
+	if (name[0] == '\0' || strchr(name, '/') || !strcmp(name, ".") ||
+	    !strcmp(name, "..")) {
+		cmdline_printf(cl, "give a file name only, it is written to "
+			       PKTJ_DUMP_DIR "\n");
+		return NULL;
+	}
+	if (mkdir(PKTJ_DUMP_DIR, 0700) < 0 && errno != EEXIST) {
+		cmdline_printf(cl, "failed to create " PKTJ_DUMP_DIR "\n");
+		return NULL;
+	}
+	dfd = open(PKTJ_DUMP_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+	if (dfd < 0) {
+		cmdline_printf(cl, "failed to open " PKTJ_DUMP_DIR "\n");
+		return NULL;
+	}
+	fd = openat(dfd, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+	close(dfd);
+	if (fd < 0) {
+		cmdline_printf(cl, "failed to open file %s\n", name);
+		return NULL;
+	}
+	f = fdopen(fd, "w");
+	if (f == NULL) {
+		close(fd);
+		cmdline_printf(cl, "failed to open file %s\n", name);
+		return NULL;
+	}
+	return f;
+}
+
 /* *** Show LOGTYPES and LEVELS *** */
 struct pktj_cmd_loglevel_values {
 	cmdline_fixed_string_t logs;
@@ -236,11 +285,9 @@ pktj_cmd_loglevel_display(void* parsed_result,
 	struct pktj_cmd_loglevel_values* res = parsed_result;
 	FILE *fd;
 
-	fd = fopen(res->path, "w");
-        if (fd == NULL) {
-                cmdline_printf(cl, "failed to open file %s\n", res->path);
-                return;
-        }
+	fd = pktj_open_dump_file(cl, res->path);
+	if (fd == NULL)
+		return;
 
 	rte_log_dump(fd);
 	fclose(fd);
@@ -254,7 +301,7 @@ cmdline_parse_token_string_t pktj_cmd_loglevel_path =
 cmdline_parse_inst_t pktj_cmd_loglevel_show = {
     .f = pktj_cmd_loglevel_display,
     .data = NULL,
-    .help_str = "dumpoglevel <file>",
+    .help_str = "dumploglevel <file name>, written to " PKTJ_DUMP_DIR,
     .tokens =
 	{
 	    (void *)&pktj_cmd_loglevel_string,
@@ -966,15 +1013,33 @@ cmd_obj_acl_add_parsed(void* parsed_result,
 		       __rte_unused void* data)
 {
 	struct cmd_obj_acl_add_result* res = parsed_result;
+	char path[PATH_MAX];
+	struct stat st;
 	int is_ipv4;
 
-	is_ipv4 = !strcmp(res->proto, "ipv4");
-	if (is_ipv4) {
-		acl_parm_config.rule_ipv4_name = res->path;
-	} else {
-		acl_parm_config.rule_ipv6_name = res->path;
+	/*
+	 * Any client of the socket can send acl_add and the file is opened as
+	 * root, so only accept a plain file name and read it from
+	 * PKTJ_ACL_DIR. A symlink is refused so it cannot point elsewhere.
+	 */
+	if (res->path[0] == '\0' || strchr(res->path, '/') ||
+	    !strcmp(res->path, ".") || !strcmp(res->path, "..")) {
+		cmdline_printf(cl, "give a file name only, it is read from "
+			       PKTJ_ACL_DIR "\n");
+		return;
 	}
-	if (acl_init(is_ipv4)) {
+	if (snprintf(path, sizeof(path), PKTJ_ACL_DIR "/%s", res->path) >=
+	    (int)sizeof(path)) {
+		cmdline_printf(cl, "ERROR: file name too long\n");
+		return;
+	}
+	if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+		cmdline_printf(cl, "ERROR: %s is not a regular file\n", path);
+		return;
+	}
+
+	is_ipv4 = !strcmp(res->proto, "ipv4");
+	if (acl_load_rule_file(is_ipv4, path)) {
 		cmdline_printf(cl, "ERROR: failed to add acl\n");
 	}
 }
@@ -989,7 +1054,7 @@ cmdline_parse_token_string_t cmd_obj_acl_path =
 cmdline_parse_inst_t cmd_obj_acl_add = {
     .f = cmd_obj_acl_add_parsed, /* function to call */
     .data = NULL,		 /* 2nd arg of func */
-    .help_str = "Add an acl (aclfile path, ip version)",
+    .help_str = "acl_add ipv4|ipv6 <file name>, read from " PKTJ_ACL_DIR,
     .tokens =
 	{
 	    /* token list, NULL terminated */
@@ -1206,11 +1271,9 @@ cmd_dump_lpm_parsed(void* parsed_result,
 	int is_ipv4;
 	FILE * flpm;
 
-	flpm = fopen(res->path, "w");
-	if (flpm == NULL) {
-		cmdline_printf(cl, "failed to open file %s\n", res->path);
+	flpm = pktj_open_dump_file(cl, res->path);
+	if (flpm == NULL)
 		return;
-	}
 	is_ipv4 = !strcmp(res->proto, "ipv4");
 	if (is_ipv4) {
 		struct rte_lpm *t = ipv4_pktj_lookup_struct[RTE_PER_LCORE(g_socket_id)];
@@ -1265,11 +1328,9 @@ cmd_dump_neigh_parsed(void* parsed_result,
 	struct nei_table* t;
 	FILE * fneigh;
 
-	fneigh = fopen(res->path, "w");
-	if (fneigh == NULL) {
-		cmdline_printf(cl, "failed to open file %s\n", res->path);
+	fneigh = pktj_open_dump_file(cl, res->path);
+	if (fneigh == NULL)
 		return;
-	}
 	is_ipv4 = !strcmp(res->proto, "ipv4");
 	if (is_ipv4) {
 		int i;

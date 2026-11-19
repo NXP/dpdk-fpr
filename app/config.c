@@ -68,6 +68,8 @@
 #include <sys/types.h>
 #include <string.h>
 #include <getopt.h>
+#include <ctype.h>
+#include <sys/stat.h>
 
 #include <rte_version.h>
 #include <rte_string_fns.h>
@@ -495,6 +497,117 @@ rate_limit_config_from_file(const char* file_name)
 
 #define MAX_EAL 100
 #define MAX_EAL_LINE_SIZE 200
+
+/*
+ * EAL options accepted from the [eal] section of the config file. Anything
+ * else (for example --driver-path, --file-prefix, --huge-dir, --trace-dir,
+ * --proc-type) is rejected so that the config file cannot make DPDK load
+ * code or use files chosen by whoever can edit it.
+ */
+struct eal_opt_allow {
+	const char* name;
+	int has_arg;
+};
+
+static const struct eal_opt_allow eal_opt_allowlist[] = {
+	{"-l", 1},		{"--lcores", 1},  {"--main-lcore", 1},
+	{"-n", 1},		{"--memory-channels", 1},
+	{"-m", 1},		{"--memory-size", 1},
+	{"--log-level", 1},	{"--syslog", 0},  {"--in-memory", 0},
+	{"--no-pci", 0},	{"--no-huge", 0}, {"--no-telemetry", 0},
+	{"-a", 1},		{"--allow", 1},
+	{"-b", 1},		{"--block", 1},
+	{"--vdev", 1},
+};
+
+/* Virtual device drivers that may be created with --vdev. */
+static const char* const eal_vdev_allowlist[] = {
+	"net_tap", "net_enetqos", "net_enetfec", "net_enetc",
+};
+
+/*
+ * A --vdev value must name an allowed driver, optionally followed by an
+ * instance number and ",key=value" device arguments.
+ */
+static int
+eal_vdev_allowed(const char* val)
+{
+	size_t i, len;
+	const char* p;
+
+	for (i = 0; i < RTE_DIM(eal_vdev_allowlist); i++) {
+		len = strlen(eal_vdev_allowlist[i]);
+		if (strncmp(val, eal_vdev_allowlist[i], len) != 0)
+			continue;
+		p = val + len;
+		while (isdigit((unsigned char)*p))
+			p++;
+		if (*p == '\0' || *p == ',')
+			return 1;
+	}
+
+	return 0;
+}
+
+/* Exit unless argv[1..argc-1] only uses allowed EAL options. */
+static void
+eal_args_check(int argc, char** argv)
+{
+	int i;
+	size_t j;
+
+	for (i = 1; i < argc; i++) {
+		const struct eal_opt_allow* opt = NULL;
+
+		for (j = 0; j < RTE_DIM(eal_opt_allowlist); j++) {
+			if (strcmp(argv[i], eal_opt_allowlist[j].name) == 0) {
+				opt = &eal_opt_allowlist[j];
+				break;
+			}
+		}
+		if (opt == NULL)
+			rte_exit(EXIT_FAILURE,
+				 "EAL argument '%s' is not allowed in the "
+				 "config file\n",
+				 argv[i]);
+		if (!opt->has_arg)
+			continue;
+		if (++i >= argc)
+			rte_exit(EXIT_FAILURE,
+				 "EAL argument '%s' needs a value\n",
+				 opt->name);
+		if (strcmp(opt->name, "--vdev") == 0 &&
+		    !eal_vdev_allowed(argv[i]))
+			rte_exit(EXIT_FAILURE,
+				 "EAL --vdev '%s' is not an allowed "
+				 "device\n",
+				 argv[i]);
+	}
+}
+
+/*
+ * The config file decides which devices, scripts and rule files are used,
+ * so only accept a regular file owned by root that nobody else can write.
+ */
+static void
+cfgfile_check(const char* file_name)
+{
+	struct stat st;
+
+	if (stat(file_name, &st) != 0)
+		rte_exit(EXIT_FAILURE, "Config file %s not found\n",
+			 file_name);
+	if (!S_ISREG(st.st_mode))
+		rte_exit(EXIT_FAILURE, "Config file %s is not a regular file\n",
+			 file_name);
+	if (st.st_uid != 0)
+		rte_exit(EXIT_FAILURE, "Config file %s is not owned by root\n",
+			 file_name);
+	if (st.st_mode & (S_IWGRP | S_IWOTH))
+		rte_exit(EXIT_FAILURE,
+			 "Config file %s is writable by group or others\n",
+			 file_name);
+}
 static int
 install_cfgfile(const char* file_name, char* prgname)
 {
@@ -512,6 +625,7 @@ install_cfgfile(const char* file_name, char* prgname)
 	if (file_name[0] == '\0')
 		return -1;
 
+	cfgfile_check(file_name);
 	file = rte_cfgfile_load(file_name, 0);
 	if (file == NULL) {
 		rte_exit(EXIT_FAILURE, "Config file %s not found\n", file_name);
@@ -553,6 +667,8 @@ install_cfgfile(const char* file_name, char* prgname)
 			token = strtok(NULL, eal_delimiters);
 		}
 	}
+
+	eal_args_check(eal_argc, eal_args);
 
 	/* INIT DPDK */
 	ret = rte_eal_init(eal_argc, eal_args);

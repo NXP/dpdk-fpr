@@ -195,6 +195,24 @@ struct control_params_t control_handle6[NB_SOCKETS];
 #define PKTJ_TEST_IPV6_HDR(m) RTE_ETH_IS_IPV6_HDR((m)->packet_type)
 #define PKTJ_TEST_ARP_HDR(m) ((m)->packet_type & RTE_PTYPE_L2_ETHER_ARP)
 
+/*
+ * Return the UDP header of an IPv4 packet for NAT, or NULL if the first
+ * mbuf segment does not hold the full Ethernet, IPv4 (including options)
+ * and UDP headers.
+ */
+static inline struct rte_udp_hdr*
+pktj_nat_udp_hdr(struct rte_mbuf* m, struct rte_ipv4_hdr* ipv4_hdr)
+{
+	uint32_t l3_len = rte_ipv4_hdr_len(ipv4_hdr);
+
+	if (l3_len < sizeof(struct rte_ipv4_hdr) ||
+	    rte_pktmbuf_data_len(m) < sizeof(struct rte_ether_hdr) + l3_len +
+					  sizeof(struct rte_udp_hdr))
+		return NULL;
+
+	return (struct rte_udp_hdr*)((uint8_t*)ipv4_hdr + l3_len);
+}
+
 #ifndef IPv6_BYTES
 #define IPv6_BYTES_FMT                         \
 	"%02x%02x:%02x%02x:%02x%02x:%02x%02x:" \
@@ -535,25 +553,6 @@ filter_packets(uint32_t lcore_id,
 	return nb_pkts;
 }
 
-#ifdef ATOMIC_ACL
-static inline int
-rte_atomic64_cmpswap(volatile uintptr_t* dst, uintptr_t* exp, uintptr_t src)
-{
-	uint8_t res;
-
-	asm volatile(MPLOCKED
-		     "cmpxchgq %[src], %[dst];"
-		     "movq %%rax, %[exp];"
-		     "sete %[res];"
-		     : [res] "=a"(res), /* output */
-		       [dst] "=m"(*dst), [exp] "=m"(*exp)
-		     : [src] "r"(src), /* input */
-		       "a"(*exp), "m"(*dst)
-		     : "memory", "cc"); /* no-clobber list */
-	return res;
-}
-#endif
-
 /* main processing loop */
 static int
 main_loop(__rte_unused void* dummy)
@@ -569,9 +568,6 @@ main_loop(__rte_unused void* dummy)
 	const uint64_t ticks_per_s = rte_get_tsc_hz();
 	int32_t f_stop;
 	char thread_name[16];
-#ifdef ATOMIC_ACL
-	struct rte_acl_ctx* acx;
-#endif
 
 	prev_tsc = 0;
 
@@ -605,20 +601,20 @@ main_loop(__rte_unused void* dummy)
 		stats[lcore_id].nb_iteration_looped++;
 		cur_tsc = glob_tsc[lcore_id];
 
-#ifdef ATOMIC_ACL
-#define SWAP_ACX(cur_acx, new_acx)                                            \
-	acx = cur_acx;                                                        \
-	if (!rte_atomic64_cmpswap((uintptr_t*)&new_acx, (uintptr_t*)&cur_acx, \
-				  (uintptr_t)new_acx)) {                      \
-		rte_acl_free(acx);                                            \
-	}
-#else
-#define SWAP_ACX(cur_acx, new_acx)          \
-	if (unlikely(cur_acx != new_acx)) { \
-		rte_acl_free(cur_acx);      \
-		cur_acx = new_acx;          \
-	}
-#endif
+/*
+ * Pick up a context published by acl_init(). The old context is shared
+ * by all lcores, so it is freed by acl_init() once no running lcore uses
+ * it any more, never here. The release store tells acl_init() that this
+ * lcore has finished with the old context.
+ */
+#define SWAP_ACX(cur_acx, new_acx)                                     \
+	do {                                                           \
+		struct rte_acl_ctx* n =                                \
+		    __atomic_load_n(&(new_acx), __ATOMIC_ACQUIRE);     \
+		if (unlikely(n != (cur_acx)))                          \
+			__atomic_store_n(&(cur_acx), n,                \
+					 __ATOMIC_RELEASE);            \
+	} while (0)
 
 		SWAP_ACX(qconf->cur_acx_ipv4, qconf->new_acx_ipv4);
 		SWAP_ACX(qconf->cur_acx_ipv6, qconf->new_acx_ipv6);
@@ -714,6 +710,9 @@ main_loop(__rte_unused void* dummy)
 				int rate = 0;
 				struct rte_ether_hdr* eth_hdr;
 				struct nei_entry* entries;
+				struct nei_entry nei;
+				neighbor_struct_t* nei_tbl;
+				uint32_t nei_sn;
 				struct rte_ipv6_hdr *ipv6_hdr = NULL;
 				struct rte_ipv4_hdr* ipv4_hdr = NULL;
 
@@ -728,7 +727,12 @@ main_loop(__rte_unused void* dummy)
 						struct rte_udp_hdr *udp;
 						struct hash_value *results;
 
-						udp = (struct rte_udp_hdr *)(ipv4_hdr + 1);
+						udp = pktj_nat_udp_hdr(pkts_burst[j], ipv4_hdr);
+						if (unlikely(udp == NULL)) {
+							rte_pktmbuf_free(pkts_burst[j]);
+							stats[lcore_id].nb_dropped++;
+							continue;
+						}
 
 						ret = rte_hash_lookup_data(kni_port_params_array[portid]->hash,
 								(const void *)&udp->dst_port, (void **)&results);
@@ -749,12 +753,28 @@ main_loop(__rte_unused void* dummy)
 						stats[lcore_id].nb_ratel_dropped++;
 						continue;
 					}
-					pn = get_ipv4_dst_port(ipv4_hdr, 0, qconf->ipv4_lookup_struct);
-					entries = &qconf->neighbor4_struct->entries.t4[pn].neighbor;
+					nei_tbl = qconf->neighbor4_struct;
+					/*
+					 * The control thread can update or delete the
+					 * entry at any time. Work on a consistent copy
+					 * taken under the table seqlock. The LPM lookup
+					 * is done inside the read section too, so a slot
+					 * freed and reused for another neighbour after
+					 * the lookup forces a new lookup.
+					 */
+					do {
+						nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
+						pn = get_ipv4_dst_port(ipv4_hdr, 0, qconf->ipv4_lookup_struct);
+						nei = nei_tbl->entries.t4[pn].neighbor;
+					} while (rte_seqlock_read_retry(&nei_tbl->lock, nei_sn));
+					entries = &nei;
 				} else if (PKTJ_TEST_IPV6_HDR(pkts_burst[j])) {
 
                 			ipv6_hdr = (struct rte_ipv6_hdr*)(eth_hdr + 1);
 				    	
+					nei_tbl = qconf->neighbor6_struct;
+					/* as for IPv4, look up and copy in one read section */
+					nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
 					pn = get_ipv6_dst_port(ipv6_hdr, 0, qconf->ipv6_lookup_struct);
 					rate = rate_limit_step_ipv6(qconf, pn, lcore_id);
 					if (unlikely(rate == RATE_LIMITED)) {
@@ -762,7 +782,14 @@ main_loop(__rte_unused void* dummy)
 						stats[lcore_id].nb_ratel_dropped++;
 						continue;
 					}
-					entries = &qconf->neighbor6_struct->entries.t6[pn].neighbor;
+					for (;;) {
+						nei = nei_tbl->entries.t6[pn].neighbor;
+						if (!rte_seqlock_read_retry(&nei_tbl->lock, nei_sn))
+							break;
+						nei_sn = rte_seqlock_read_begin(&nei_tbl->lock);
+						pn = get_ipv6_dst_port(ipv6_hdr, 0, qconf->ipv6_lookup_struct);
+					}
+					entries = &nei;
 				} else {
 					if (!PKTJ_TEST_ARP_HDR(pkts_burst[j])) {
 						if (++qconf->kni_rate_limit_cur > kni_rate_limit) {
@@ -822,14 +849,20 @@ main_loop(__rte_unused void* dummy)
 							&eth_hdr->dst_addr);
 					/* If NAT masquerade and only udp */
 					if (kni_port_params_array[entries->port_id]->masq &&
+							ipv4_hdr != NULL &&
 							ipv4_hdr->next_proto_id == IPPROTO_UDP) {
 						struct rte_udp_hdr *udp;
 						uint16_t *used_port;
 						struct hash_value val;
 
-						val.ip = ipv4_hdr->src_addr;
+						udp = pktj_nat_udp_hdr(pkts_burst[j], ipv4_hdr);
+						if (unlikely(udp == NULL)) {
+							rte_pktmbuf_free(pkts_burst[j]);
+							stats[lcore_id].nb_dropped++;
+							continue;
+						}
 
-						udp = (struct rte_udp_hdr *)(ipv4_hdr + 1);
+						val.ip = ipv4_hdr->src_addr;
 						val.port = udp->src_port;
 						ret = rte_hash_lookup_data(kni_port_params_array[entries->port_id]->reply_hash,
 								(const void *)&val, (void **)&used_port);

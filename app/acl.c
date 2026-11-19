@@ -65,6 +65,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <sys/types.h>
 #include <string.h>
 #include <sys/queue.h>
@@ -83,6 +84,7 @@
 #include <rte_per_lcore.h>
 #include <rte_launch.h>
 #include <rte_atomic.h>
+#include <rte_pause.h>
 #include <rte_cycles.h>
 #include <rte_prefetch.h>
 #include <rte_lcore.h>
@@ -778,6 +780,13 @@ add_rules(const char* rule_path,
 	while ((fgets(buff, LINE_MAX, fh) != NULL)) {
 		if (buff[0] == ACL_LEAD_CHAR)
 			acl_num++;
+		/* the rule count sizes the allocation below, so bound it */
+		if (acl_num > MAX_ACL_RULE_NUM) {
+			acl_log("%s: more than %u rules\n", rule_path,
+				MAX_ACL_RULE_NUM);
+			fclose(fh);
+			return -EINVAL;
+		}
 	}
 
 	fseek(fh, 0, SEEK_SET);
@@ -789,11 +798,11 @@ add_rules(const char* rule_path,
 	}
 
 	acl_rules = calloc(acl_num, rule_size);
-
-	// XXX do we want to keep that rte_exit ?
-	if (NULL == acl_rules)
-		rte_exit(EXIT_FAILURE, "%s: failed to malloc memory\n",
-			 __func__);
+	if (NULL == acl_rules) {
+		acl_log("%s: failed to malloc memory\n", __func__);
+		fclose(fh);
+		return -ENOMEM;
+	}
 
 	i = 0;
 	while (fgets(buff, LINE_MAX, fh) != NULL) {
@@ -803,6 +812,13 @@ add_rules(const char* rule_path,
 			continue;
 
 		char s = buff[0];
+
+		/* the file may have grown since it was counted */
+		if (s == ACL_LEAD_CHAR && acl_cnt >= acl_num) {
+			acl_log("%s Line %u: rule count changed\n",
+				rule_path, i);
+			goto err;
+		}
 
 		/* ACL entry */
 		if (s == ACL_LEAD_CHAR)
@@ -933,13 +949,22 @@ err:
 	return NULL;
 }
 
-int
-acl_init(int is_ipv4)
+/*
+ * Serialises ACL reloads. acl_init() is called at startup and from any
+ * cmdline client, and it reads acl_parm_config and replaces the global
+ * ACL contexts, so only one reload may run at a time.
+ */
+static pthread_mutex_t acl_init_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int
+acl_init_locked(int is_ipv4)
 {
 	unsigned int i;
 	struct rte_acl_rule *acl_base_ipv4 = NULL, *acl_base_ipv6 = NULL;
 	unsigned int acl_num_ipv4 = 0, acl_num_ipv6 = 0;
 	struct rte_acl_ctx* acl_ctx;
+	struct rte_acl_ctx* old_acx = is_ipv4 ? ipv4_acx[0] : ipv6_acx[0];
+	struct rte_acl_ctx* new_acx;
 
 	if (check_acl_config() != 0) {
 		acl_log("Failed to get valid ACL options\n");
@@ -1022,15 +1047,79 @@ acl_init(int is_ipv4)
 
 		socketid = 0;
 
-		rte_atomic64_cmpset(
-		    (uintptr_t*)&lcore_conf[lcore_id].new_acx_ipv4,
-		    (uintptr_t)lcore_conf[lcore_id].new_acx_ipv4,
-		    (uintptr_t)ipv4_acx[socketid]);
-		rte_atomic64_cmpset(
-		    (uintptr_t*)&lcore_conf[lcore_id].new_acx_ipv6,
-		    (uintptr_t)lcore_conf[lcore_id].new_acx_ipv6,
-		    (uintptr_t)ipv6_acx[socketid]);
+		__atomic_store_n(&lcore_conf[lcore_id].new_acx_ipv4,
+				 ipv4_acx[socketid], __ATOMIC_RELEASE);
+		__atomic_store_n(&lcore_conf[lcore_id].new_acx_ipv6,
+				 ipv6_acx[socketid], __ATOMIC_RELEASE);
+	}
+
+	/*
+	 * Free the replaced context only after every running forwarding
+	 * lcore has switched away from it in SWAP_ACX.
+	 */
+	new_acx = is_ipv4 ? ipv4_acx[0] : ipv6_acx[0];
+	if (old_acx && old_acx != new_acx) {
+		for (lcore_id = 0; lcore_id < RTE_MAX_LCORE; lcore_id++) {
+			struct rte_acl_ctx** cur =
+			    is_ipv4 ? &lcore_conf[lcore_id].cur_acx_ipv4
+				    : &lcore_conf[lcore_id].cur_acx_ipv6;
+
+			if (rte_lcore_is_enabled(lcore_id) == 0 ||
+			    lcore_conf[lcore_id].n_rx_queue == 0)
+				continue;
+			while (__atomic_load_n(cur, __ATOMIC_ACQUIRE) ==
+				   old_acx &&
+			       rte_eal_get_lcore_state(lcore_id) == RUNNING)
+				rte_pause();
+		}
+		rte_acl_free(old_acx);
 	}
 
 	return 0;
+}
+
+int
+acl_init(int is_ipv4)
+{
+	int ret;
+
+	pthread_mutex_lock(&acl_init_lock);
+	ret = acl_init_locked(is_ipv4);
+	pthread_mutex_unlock(&acl_init_lock);
+
+	return ret;
+}
+
+/*
+ * Set the IPv4 or IPv6 rule file and reload the ACL in one step, so that
+ * concurrent callers cannot change the file name while another reload is
+ * reading it. The name is copied, the caller's buffer is not kept. On
+ * failure the previous rule file name is restored.
+ */
+int
+acl_load_rule_file(int is_ipv4, const char* path)
+{
+	const char** slot = is_ipv4 ? &acl_parm_config.rule_ipv4_name
+				    : &acl_parm_config.rule_ipv6_name;
+	const char* old;
+	char* name;
+	int ret;
+
+	name = strdup(path);
+	if (name == NULL)
+		return -1;
+
+	pthread_mutex_lock(&acl_init_lock);
+	old = *slot;
+	*slot = name;
+	ret = acl_init_locked(is_ipv4);
+	if (ret) {
+		*slot = old;
+		free(name);
+	} else {
+		free((void*)(uintptr_t)old);
+	}
+	pthread_mutex_unlock(&acl_init_lock);
+
+	return ret;
 }
